@@ -63,15 +63,29 @@ class BybitMarketDataProvider(MarketDataProvider):
 
     def _get_json(self, path: str, params: dict[str, str]) -> dict:
         url = f"{self.base_url}{path}?{urlencode(params)}"
-        request = Request(url, headers={"User-Agent": "AtlasTrading/0.1", "Accept": "application/json"})
+        request = Request(
+            url,
+            headers={"User-Agent": "AtlasTrading/0.1", "Accept": "application/json"},
+        )
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 payload = json.loads(response.read().decode("utf-8"))
-        except (HTTPError, URLError, TimeoutError, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (
+            HTTPError,
+            URLError,
+            TimeoutError,
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+        ) as exc:
             raise BybitMarketDataError(f"Bybit public API request failed: {exc}") from exc
         if not isinstance(payload, dict) or payload.get("retCode") != 0:
             code = payload.get("retCode") if isinstance(payload, dict) else "invalid"
-            message = payload.get("retMsg", "invalid response") if isinstance(payload, dict) else "invalid response"
+            message = (
+                payload.get("retMsg", "invalid response")
+                if isinstance(payload, dict)
+                else "invalid response"
+            )
             raise BybitMarketDataError(f"Bybit API error {code}: {message}")
         return payload
 
