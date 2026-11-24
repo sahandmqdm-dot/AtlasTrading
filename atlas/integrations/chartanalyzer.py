@@ -26,7 +26,10 @@ class ChartAnalyzerClient:
     def _get(self, path: str) -> ServiceResult:
         request = Request(
             f"{self.base_url}{path}",
-            headers={"Accept": "application/json", "User-Agent": "AtlasTrading-ChartAnalyzer-Adapter/0.1"},
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "AtlasTrading-ChartAnalyzer-Adapter/0.1",
+            },
             method="GET",
         )
         try:
