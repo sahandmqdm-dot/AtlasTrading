@@ -120,4 +120,33 @@ with right:
     <div class="panel"><div class="panel-title">07 / Provider matrix</div><div class="agent-row"><span>Nobitex</span><span class="state">NOT CONNECTED</span></div><div class="agent-row"><span>Other adapters</span><span class="state">PLUGGABLE</span></div><div class="tiny">CAPABILITIES VERIFIED PER MARKET AND INSTRUMENT. NO FUTURES SUPPORT IS ASSUMED.</div></div>
     """,unsafe_allow_html=True)
 
+
+# ---------- Optional ChartAnalyzer integration ----------
+from atlas.integrations.chartanalyzer import ChartAnalyzerClient
+
+st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
+st.markdown('<div class="panel-title">08 / ChartAnalyzer research bridge</div>', unsafe_allow_html=True)
+if not settings.chartanalyzer_enabled:
+    st.info("ChartAnalyzer bridge is disabled. Enable it in .env after starting the separate ChartAnalyzer API.")
+else:
+    ca = ChartAnalyzerClient(
+        settings.chartanalyzer_base_url,
+        timeout_seconds=settings.chartanalyzer_timeout_seconds,
+    )
+    health = ca.health()
+    if health.ok:
+        st.success("ChartAnalyzer API is reachable — read-only connection.")
+        version = health.payload.get("version", health.payload.get("app_version", "API online"))
+        st.caption(f"Service: {settings.chartanalyzer_base_url} • {version}")
+        symbol = st.text_input("Futures research symbol", value="BTCUSDT", max_chars=24)
+        if st.button("Fetch derivatives overview", disabled=not symbol.strip()):
+            overview = ca.futures_overview(symbol.strip().upper())
+            if overview.ok:
+                st.json(overview.payload)
+            else:
+                st.warning(f"Overview unavailable: {overview.detail}")
+    else:
+        st.warning(f"ChartAnalyzer is not reachable: {health.detail}")
+    st.caption("GET-only research bridge. No exchange credentials or order endpoints are exposed to Atlas.")
+
 st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)
