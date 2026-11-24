@@ -205,4 +205,4 @@ st.caption(
     "freshness and instrument support must be checked by downstream gates."
 )
 
-st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)
+st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)
