@@ -1,37 +1,123 @@
-"""Atlas Trading AI — research-only dashboard."""
+"""Atlas Trading AI — dark multi-agent research command center."""
+from __future__ import annotations
 
 import streamlit as st
-
 from atlas.config import settings
 from atlas.safety import live_execution_check
 
-st.set_page_config(page_title="Atlas Trading AI", page_icon="📈", layout="wide")
-
-st.title("Atlas Trading AI")
-st.caption("Futures research • Market analytics • Backtesting • Paper simulation")
-
+st.set_page_config(page_title="ATLAS | Trading Intelligence", page_icon="◈", layout="wide", initial_sidebar_state="collapsed")
 settings.validate()
+live_execution_check()
 
-left, right = st.columns(2)
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&display=swap');
+:root{--bg:#050a13;--panel:#0a1422;--line:#19334a;--cyan:#42e8dc;--blue:#49a9ff;--pink:#ff5bba;--amber:#ffc66d;--text:#e5f3ff;--muted:#7793aa}
+html,body,[data-testid="stAppViewContainer"]{background:radial-gradient(ellipse at 50% 30%,#10263a 0%,#07111e 42%,#040811 100%);color:var(--text);font-family:Inter,sans-serif}
+[data-testid="stHeader"],[data-testid="stToolbar"],#MainMenu,footer{visibility:hidden}
+.block-container{max-width:1600px;padding:1.1rem 2rem 2rem}
+.topbar{display:flex;justify-content:space-between;border-bottom:1px solid #1c354a;padding:4px 0 15px;margin-bottom:18px}
+.brand{font-weight:800;letter-spacing:3px;font-size:20px;color:#eafaff}.brand span{color:var(--cyan)}
+.subbrand,.topmeta,.tiny,.panel-title,.eyebrow{font-family:'IBM Plex Mono',monospace}
+.subbrand{font-size:10px;letter-spacing:2px;color:#6f91aa;margin-top:3px}
+.topmeta{font-size:10px;color:#8ba7bc;letter-spacing:1px;text-align:right}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 12px var(--amber);margin-right:7px}
+.panel{background:linear-gradient(145deg,rgba(13,29,46,.97),rgba(6,16,28,.98));border:1px solid var(--line);border-radius:12px;padding:15px 16px;box-shadow:0 10px 35px #0005}
+.panel-title{font-size:10px;font-weight:600;letter-spacing:1.8px;color:#83a9c2;text-transform:uppercase;margin-bottom:12px}
+.eyebrow{font-size:10px;letter-spacing:1.5px;color:var(--cyan)}
+.big{font-size:22px;font-weight:700;color:#f0f8ff;margin:6px 0}
+.muted{font-size:11px;color:var(--muted);line-height:1.55}
+.tiny{font-size:9px;color:#7190a8;letter-spacing:.6px}
+.metric-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.metric{border:1px solid #1b3b50;border-radius:8px;background:#0b1b2a;padding:10px}
+.metric b{display:block;color:#dffaff;font-size:16px;margin:5px 0}.metric small{font:9px 'IBM Plex Mono';color:#7798ae;letter-spacing:1px}
+.pill{display:inline-block;padding:4px 8px;border:1px solid #28566a;border-radius:20px;color:var(--cyan);font:9px 'IBM Plex Mono';letter-spacing:.8px}
+.warn{border-color:#795c35;color:var(--amber)}
+.divider{height:1px;background:#183246;margin:12px 0}
+.agent-row{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid #142b3d;font-size:11px;color:#c5d9e8}
+.agent-row:last-child{border:0}.state{font:9px 'IBM Plex Mono';color:var(--amber)}
+.bar{height:5px;border-radius:8px;background:#172d40;margin:6px 0 11px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#258eac,#53e8d7);border-radius:8px}
+.notice{border:1px solid #765a32;background:#241d15;color:#ffd99a;padding:10px 12px;border-radius:8px;font-size:11px;line-height:1.5}
+.center-stage{background:radial-gradient(ellipse at center,#10334b 0%,#091a2b 38%,#071321 75%);border:1px solid #1d455d;border-radius:13px;padding:10px;overflow:hidden}
+.stage-head{display:flex;justify-content:space-between;padding:5px 8px 0}.stage-svg{width:100%;height:350px;display:block}
+.stage-foot{display:flex;justify-content:space-around;border-top:1px solid #18364b;padding:12px 4px 3px}
+.stage-foot b{display:block;text-align:center;font-size:17px;color:#eafaff}.stage-foot small{font:8px 'IBM Plex Mono';color:#7c9db4;letter-spacing:1px}
+.footerline{text-align:center;font:9px 'IBM Plex Mono';color:#55748b;letter-spacing:1.4px;padding:17px 0 4px}
+</style>
+""",unsafe_allow_html=True)
+
+st.markdown("""
+<div class="topbar"><div><div class="brand">◈ ATLAS<span>.</span></div><div class="subbrand">MULTI-AGENT MARKET INTELLIGENCE</div></div>
+<div class="topmeta"><span class="dot"></span>RESEARCH SYSTEM / PAPER MODE<br>BUILD 0.1.0 • EXCHANGE-AGNOSTIC</div></div>
+""",unsafe_allow_html=True)
+
+left,center,right=st.columns([1.03,1.48,1.03],gap="medium")
+
 with left:
-    st.metric("Environment", settings.app_env.upper())
-    st.metric("Market data provider", settings.market_data_provider)
+    st.markdown("""
+    <div class="panel">
+      <div class="panel-title">01 / Mission control</div><div class="eyebrow">SYSTEM IDENTITY</div>
+      <div class="big">Atlas Intelligence</div><div class="muted">Autonomous research orchestration across market structure, derivatives context and portfolio risk.</div>
+      <div class="divider"></div><div class="metric-grid">
+        <div class="metric"><small>ENVIRONMENT</small><b>DEVELOPMENT</b><span class="pill">LOCAL</span></div>
+        <div class="metric"><small>EXECUTION</small><b>DRY RUN</b><span class="pill warn">NO ORDERS</span></div>
+        <div class="metric"><small>DATA FEED</small><b>NOT SET</b><span class="tiny">PROVIDER PENDING</span></div>
+        <div class="metric"><small>ACTIVE SCANS</small><b>—</b><span class="tiny">NO LIVE SCAN</span></div>
+      </div><div class="divider"></div><div class="panel-title">Operational state</div>
+      <div class="agent-row"><span>Market data pipeline</span><span class="state">● WAITING</span></div>
+      <div class="agent-row"><span>Signal generation</span><span class="state">● STANDBY</span></div>
+      <div class="agent-row"><span>Risk supervision</span><span class="state">● ARMED</span></div>
+      <div class="agent-row"><span>Paper execution</span><span class="state">● LOCKED</span></div>
+    </div><br>
+    <div class="panel"><div class="panel-title">02 / Agent telemetry</div>
+      <div class="agent-row"><span>Technical analysis</span><span class="state">STANDBY</span></div>
+      <div class="agent-row"><span>Market health</span><span class="state">STANDBY</span></div>
+      <div class="agent-row"><span>Order flow</span><span class="state">STANDBY</span></div>
+      <div class="agent-row"><span>Funding & liquidation</span><span class="state">STANDBY</span></div>
+      <div class="agent-row"><span>Portfolio & risk</span><span class="state">STANDBY</span></div>
+      <div class="agent-row"><span>Macro & sentiment</span><span class="state">STANDBY</span></div>
+      <div class="tiny">AGENTS ACTIVATE AFTER VALID DATA SOURCES ARE CONFIGURED.</div>
+    </div>
+    """,unsafe_allow_html=True)
+
+with center:
+    st.markdown("""
+    <div class="center-stage">
+      <div class="stage-head"><span class="panel-title">03 / Neural orchestration map</span><span class="pill">15-NODE DESIGN</span></div>
+      <svg class="stage-svg" viewBox="0 0 600 390" xmlns="http://www.w3.org/2000/svg">
+        <defs><radialGradient id="core"><stop stop-color="#8afff0" stop-opacity=".95"/><stop offset=".4" stop-color="#38c9e9" stop-opacity=".45"/><stop offset="1" stop-color="#1b8cbf" stop-opacity="0"/></radialGradient><filter id="glow"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter><linearGradient id="link"><stop stop-color="#277caa" stop-opacity=".15"/><stop offset=".5" stop-color="#72eaff" stop-opacity=".85"/><stop offset="1" stop-color="#277caa" stop-opacity=".15"/></linearGradient></defs>
+        <g fill="none" stroke="url(#link)" stroke-width="1.5"><path d="M300 190 L300 62 M300 190 L150 115 M300 190 L450 115 M300 190 L160 270 M300 190 L440 270 M300 62 Q220 70 150 115 M300 62 Q380 70 450 115 M150 115 Q100 190 160 270 M450 115 Q500 190 440 270 M160 270 Q230 330 300 320 M440 270 Q370 330 300 320"/><path d="M300 62 Q300 20 150 115 M300 62 Q300 20 450 115 M160 270 Q300 365 440 270" stroke-dasharray="4 7"/></g>
+        <g filter="url(#glow)"><circle cx="300" cy="190" r="78" fill="url(#core)"/><circle cx="300" cy="190" r="45" fill="#0c3448" stroke="#6ff8ec" stroke-width="2"/><circle cx="300" cy="190" r="34" fill="none" stroke="#54ddec" stroke-opacity=".7" stroke-dasharray="3 5"/>
+        <text x="300" y="184" text-anchor="middle" fill="#eaffff" font-size="13" font-weight="700" letter-spacing="2">ATLAS</text><text x="300" y="202" text-anchor="middle" fill="#72d9eb" font-size="8" letter-spacing="1.5">ORCHESTRATOR</text>
+        <g fill="#0b2b41" stroke="#54dff0" stroke-width="1.5"><circle cx="300" cy="62" r="43"/><circle cx="150" cy="115" r="43"/><circle cx="450" cy="115" r="43"/><circle cx="160" cy="270" r="43"/><circle cx="440" cy="270" r="43"/><circle cx="300" cy="320" r="38"/></g>
+        <g fill="#dffaff" font-size="9" text-anchor="middle" font-weight="600"><text x="300" y="58">TECHNICAL</text><text x="300" y="71">ANALYSIS</text><text x="150" y="111">MARKET</text><text x="150" y="124">HEALTH</text><text x="450" y="111">ORDER</text><text x="450" y="124">FLOW</text><text x="160" y="266">RISK</text><text x="160" y="279">ENGINE</text><text x="440" y="266">DERIVATIVES</text><text x="440" y="279">& FUNDING</text><text x="300" y="317">PORTFOLIO</text><text x="300" y="330">INTELLIGENCE</text></g></g>
+        <g fill="#719cb7" font-size="8" letter-spacing="1"><text x="300" y="12" text-anchor="middle">SIGNAL INTELLIGENCE</text><text x="300" y="382" text-anchor="middle">CONSENSUS • VETO • AUDIT • PAPER SIMULATION</text></g>
+      </svg>
+      <div class="stage-foot"><div><b>15</b><small>PLANNED AGENTS</small></div><div><b>0</b><small>ACTIVE SIGNALS</small></div><div><b>0</b><small>OPEN SIMULATIONS</small></div></div>
+    </div><br>
+    <div class="panel"><div class="panel-title">04 / Market intelligence feed</div>
+      <div class="notice">No exchange provider is connected yet. Live market values, signals and performance metrics are intentionally not fabricated.</div><div class="divider"></div>
+      <div class="metric-grid"><div class="metric"><small>MARKET REGIME</small><b>UNAVAILABLE</b></div><div class="metric"><small>TOP OPPORTUNITY</small><b>—</b></div><div class="metric"><small>BTC / USDT</small><b>—</b></div><div class="metric"><small>FUNDING RATE</small><b>—</b></div></div>
+    </div>
+    """,unsafe_allow_html=True)
+
 with right:
-    st.metric("Execution mode", "DRY RUN")
-    st.metric("Live trading", "DISABLED")
+    st.markdown("""
+    <div class="panel"><div class="panel-title">05 / Risk command</div><div class="eyebrow">GLOBAL RISK STATUS</div><div class="big" style="color:#ffc66d">PROTECTED</div>
+      <div class="muted">No orders can be submitted. Risk controls remain fail-closed until validated market data and simulation workflows are available.</div><div class="divider"></div>
+      <div class="agent-row"><span>Live execution</span><span class="pill warn">BLOCKED</span></div><div class="agent-row"><span>Daily loss limit</span><span class="state">NOT CONFIGURED</span></div>
+      <div class="agent-row"><span>Portfolio exposure</span><span class="state">NO DATA</span></div><div class="agent-row"><span>Liquidation monitor</span><span class="state">STANDBY</span></div><div class="agent-row"><span>Correlation guard</span><span class="state">STANDBY</span></div>
+    </div><br>
+    <div class="panel"><div class="panel-title">06 / Control thresholds</div>
+      <div class="tiny">RISK PER TRADE <span style="float:right">NOT SET</span></div><div class="bar"><i style="width:0%"></i></div>
+      <div class="tiny">DAILY DRAWDOWN <span style="float:right">NOT SET</span></div><div class="bar"><i style="width:0%"></i></div>
+      <div class="tiny">MAX LEVERAGE <span style="float:right">NOT SET</span></div><div class="bar"><i style="width:0%"></i></div>
+      <div class="tiny">PORTFOLIO HEAT <span style="float:right">NO POSITIONS</span></div><div class="bar"><i style="width:0%"></i></div><div class="divider"></div>
+      <div class="panel-title">System safeguards</div><div class="agent-row"><span>Dry-run enforcement</span><span style="color:#64f0bc">ENABLED</span></div>
+      <div class="agent-row"><span>Live order interface</span><span style="color:#64f0bc">ABSENT</span></div><div class="agent-row"><span>Mock-data signal gate</span><span style="color:#64f0bc">ENABLED</span></div>
+      <div class="agent-row"><span>Unsupported capability gate</span><span style="color:#64f0bc">ENABLED</span></div>
+    </div><br>
+    <div class="panel"><div class="panel-title">07 / Provider matrix</div><div class="agent-row"><span>Nobitex</span><span class="state">NOT CONNECTED</span></div><div class="agent-row"><span>Other adapters</span><span class="state">PLUGGABLE</span></div><div class="tiny">CAPABILITIES VERIFIED PER MARKET AND INSTRUMENT. NO FUTURES SUPPORT IS ASSUMED.</div></div>
+    """,unsafe_allow_html=True)
 
-st.warning(
-    "Research and simulation only. Live order execution is not implemented and is prohibited."
-)
-
-st.subheader("System safety")
-check = live_execution_check()
-st.error("Live execution gate: BLOCKED")
-for reason in check.reasons:
-    st.write(f"- {reason}")
-
-st.subheader("Project status")
-st.info(
-    "Foundation initialized. Provider adapters, validated indicators, scanner, "
-    "risk engine, backtesting, and paper ledger are planned next."
-)
+st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)
