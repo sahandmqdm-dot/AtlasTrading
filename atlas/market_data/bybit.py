@@ -95,7 +95,11 @@ class BybitMarketDataProvider(MarketDataProvider):
             result = payload.get("result", {})
             if not result:
                 raise BybitMarketDataError("Bybit time response is missing result")
-            return {"provider": self.name, "status": "online", "market_type": self.market_type}
+            return {
+                "provider": self.name,
+                "status": "online",
+                "market_type": self.market_type,
+            }
         except BybitMarketDataError as exc:
             return {
                 "provider": self.name,
@@ -138,7 +142,9 @@ class BybitMarketDataProvider(MarketDataProvider):
                 open_price, high, low, close, volume = values
                 if min(open_price, high, low, close) <= 0:
                     raise BybitMarketDataError("Bybit returned non-positive price")
-                if high < max(open_price, close, low) or low > min(open_price, close, high):
+                if high < max(open_price, close, low) or low > min(
+                    open_price, close, high
+                ):
                     raise BybitMarketDataError("Bybit returned inconsistent OHLC values")
                 candles.append(
                     OHLCV(
