@@ -5,6 +5,7 @@ import streamlit as st
 
 from atlas.config import settings
 from atlas.integrations.chartanalyzer import ChartAnalyzerClient
+from atlas.market_data.bybit import BybitMarketDataError, BybitMarketDataProvider
 from atlas.safety import live_execution_check
 
 st.set_page_config(page_title="ATLAS | Trading Intelligence", page_icon="◈", layout="wide", initial_sidebar_state="collapsed")
@@ -148,4 +149,60 @@ else:
         st.warning(f"ChartAnalyzer is not reachable: {health.detail}")
     st.caption("GET-only research bridge. No exchange credentials or order endpoints are exposed to Atlas.")
 
-st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)
+st.markdown('<div class="panel-title">09 / Bybit public market data</div>', unsafe_allow_html=True)
+st.caption(
+    "Public, read-only V5 market data. No API key, account access, or order endpoint. "
+    "Linear means Bybit USDT/USDC perpetual market data only."
+)
+market_type = st.selectbox("Market category", ["spot", "linear"], key="bybit_market_type")
+bybit = BybitMarketDataProvider(market_type=market_type)
+health_col, action_col = st.columns([1, 2])
+with health_col:
+    if st.button("Check Bybit connection"):
+        health = bybit.health()
+        if health["status"] == "online":
+            st.success(f"Bybit {market_type}: online")
+        else:
+            st.warning(health.get("detail", "Bybit unavailable"))
+with action_col:
+    with st.form("bybit_ohlcv_form"):
+        symbol = st.text_input("Symbol", value="BTCUSDT", max_chars=30)
+        timeframe = st.selectbox(
+            "Timeframe", ["1m", "5m", "15m", "1h", "4h", "1d"]
+        )
+        candle_limit = st.number_input("Candles", min_value=10, max_value=500, value=100)
+        submitted = st.form_submit_button("Fetch public candles")
+    if submitted:
+        try:
+            candles = bybit.fetch_ohlcv(
+                symbol, timeframe, int(candle_limit)
+            )
+            if not candles:
+                st.warning("Bybit returned no candles; no market values are displayed.")
+            else:
+                st.success(
+                    f"Received {len(candles)} {market_type} candles from Bybit."
+                )
+                st.dataframe(
+                    [
+                        {
+                            "time_utc": candle.timestamp.isoformat(),
+                            "open": float(candle.open),
+                            "high": float(candle.high),
+                            "low": float(candle.low),
+                            "close": float(candle.close),
+                            "volume": float(candle.volume),
+                        }
+                        for candle in candles
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+        except (BybitMarketDataError, ValueError) as exc:
+            st.error(f"Market data unavailable: {exc}")
+st.caption(
+    "Data is for research only. No signals are authorized by this display; "
+    "freshness and instrument support must be checked by downstream gates."
+)
+
+st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)
