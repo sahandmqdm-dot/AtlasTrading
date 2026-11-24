@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -25,8 +26,12 @@ class Settings:
     futures_market_data_provider: str = os.getenv("FUTURES_MARKET_DATA_PROVIDER", "mock").lower()
     max_market_data_age_seconds: int = int(os.getenv("MAX_MARKET_DATA_AGE_SECONDS", "120"))
     chartanalyzer_enabled: bool = _as_bool(os.getenv("CHARTANALYZER_ENABLED"), False)
-    chartanalyzer_base_url: str = os.getenv("CHARTANALYZER_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
-    chartanalyzer_timeout_seconds: float = float(os.getenv("CHARTANALYZER_TIMEOUT_SECONDS", "3"))
+    chartanalyzer_base_url: str = os.getenv(
+        "CHARTANALYZER_BASE_URL", "http://127.0.0.1:8000"
+    ).rstrip("/")
+    chartanalyzer_timeout_seconds: float = float(
+        os.getenv("CHARTANALYZER_TIMEOUT_SECONDS", "3")
+    )
 
     def validate(self) -> None:
         if self.chartanalyzer_timeout_seconds <= 0:
