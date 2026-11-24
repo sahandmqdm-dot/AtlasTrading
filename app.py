@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import streamlit as st
+
 from atlas.config import settings
+from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 from atlas.safety import live_execution_check
 
 st.set_page_config(page_title="ATLAS | Trading Intelligence", page_icon="◈", layout="wide", initial_sidebar_state="collapsed")
@@ -120,9 +122,6 @@ with right:
     <div class="panel"><div class="panel-title">07 / Provider matrix</div><div class="agent-row"><span>Nobitex</span><span class="state">NOT CONNECTED</span></div><div class="agent-row"><span>Other adapters</span><span class="state">PLUGGABLE</span></div><div class="tiny">CAPABILITIES VERIFIED PER MARKET AND INSTRUMENT. NO FUTURES SUPPORT IS ASSUMED.</div></div>
     """,unsafe_allow_html=True)
 
-
-# ---------- Optional ChartAnalyzer integration ----------
-from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 
 st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
 st.markdown('<div class="panel-title">08 / ChartAnalyzer research bridge</div>', unsafe_allow_html=True)
