@@ -1,18 +1,28 @@
 """Atlas Trading AI — dark multi-agent research command center."""
+
 from __future__ import annotations
 
 import streamlit as st
 
+from atlas.analysis.engine import analyze_candles
 from atlas.config import settings
 from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 from atlas.market_data.bybit import BybitMarketDataError, BybitMarketDataProvider
+from atlas.market_data.okx import OKXMarketDataError, OKXMarketDataProvider
 from atlas.safety import live_execution_check
+from atlas.ui.neural_map import render_neural_map
 
-st.set_page_config(page_title="ATLAS | Trading Intelligence", page_icon="◈", layout="wide", initial_sidebar_state="collapsed")
+st.set_page_config(
+    page_title="ATLAS | Trading Intelligence",
+    page_icon="◈",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
 settings.validate()
 live_execution_check()
 
-st.markdown("""
+st.markdown(
+    """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&display=swap');
 :root{--bg:#050a13;--panel:#0a1422;--line:#19334a;--cyan:#42e8dc;--blue:#49a9ff;--pink:#ff5bba;--amber:#ffc66d;--text:#e5f3ff;--muted:#7793aa}
@@ -41,34 +51,40 @@ html,body,[data-testid="stAppViewContainer"]{background:radial-gradient(ellipse 
 .agent-row:last-child{border:0}.state{font:9px 'IBM Plex Mono';color:var(--amber)}
 .bar{height:5px;border-radius:8px;background:#172d40;margin:6px 0 11px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#258eac,#53e8d7);border-radius:8px}
 .notice{border:1px solid #765a32;background:#241d15;color:#ffd99a;padding:10px 12px;border-radius:8px;font-size:11px;line-height:1.5}
-.center-stage{background:radial-gradient(ellipse at center,#10334b 0%,#091a2b 38%,#071321 75%);border:1px solid #1d455d;border-radius:13px;padding:10px;overflow:hidden}
+.center-stage{display:none}
 .stage-head{display:flex;justify-content:space-between;padding:5px 8px 0}.stage-svg{width:100%;height:350px;display:block}
 .stage-foot{display:flex;justify-content:space-around;border-top:1px solid #18364b;padding:12px 4px 3px}
 .stage-foot b{display:block;text-align:center;font-size:17px;color:#eafaff}.stage-foot small{font:8px 'IBM Plex Mono';color:#7c9db4;letter-spacing:1px}
 .footerline{text-align:center;font:9px 'IBM Plex Mono';color:#55748b;letter-spacing:1.4px;padding:17px 0 4px}
 </style>
-""",unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-st.markdown("""
+st.markdown(
+    """
 <div class="topbar"><div><div class="brand">◈ ATLAS<span>.</span></div><div class="subbrand">MULTI-AGENT MARKET INTELLIGENCE</div></div>
 <div class="topmeta"><span class="dot"></span>RESEARCH SYSTEM / PAPER MODE<br>BUILD 0.1.0 • EXCHANGE-AGNOSTIC</div></div>
-""",unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
-left,center,right=st.columns([1.03,1.48,1.03],gap="medium")
+left, center, right = st.columns([1.03, 1.48, 1.03], gap="medium")
 
 with left:
-    st.markdown("""
+    st.markdown(
+        """
     <div class="panel">
       <div class="panel-title">01 / Mission control</div><div class="eyebrow">SYSTEM IDENTITY</div>
       <div class="big">Atlas Intelligence</div><div class="muted">Autonomous research orchestration across market structure, derivatives context and portfolio risk.</div>
       <div class="divider"></div><div class="metric-grid">
         <div class="metric"><small>ENVIRONMENT</small><b>DEVELOPMENT</b><span class="pill">LOCAL</span></div>
         <div class="metric"><small>EXECUTION</small><b>DRY RUN</b><span class="pill warn">NO ORDERS</span></div>
-        <div class="metric"><small>DATA FEED</small><b>NOT SET</b><span class="tiny">PROVIDER PENDING</span></div>
-        <div class="metric"><small>ACTIVE SCANS</small><b>—</b><span class="tiny">NO LIVE SCAN</span></div>
+        <div class="metric"><small>DATA FEED</small><b>OKX LINEAR</b><span class="tiny">PUBLIC / ON-DEMAND</span></div>
+        <div class="metric"><small>ACTIVE SCANS</small><b>ON DEMAND</b><span class="tiny">MANUAL TRIGGER</span></div>
       </div><div class="divider"></div><div class="panel-title">Operational state</div>
-      <div class="agent-row"><span>Market data pipeline</span><span class="state">● WAITING</span></div>
-      <div class="agent-row"><span>Signal generation</span><span class="state">● STANDBY</span></div>
+      <div class="agent-row"><span>Market data pipeline</span><span class="state">● OKX AVAILABLE</span></div>
+      <div class="agent-row"><span>Signal generation</span><span class="state">● ON-DEMAND</span></div>
       <div class="agent-row"><span>Risk supervision</span><span class="state">● ARMED</span></div>
       <div class="agent-row"><span>Paper execution</span><span class="state">● LOCKED</span></div>
     </div><br>
@@ -79,12 +95,15 @@ with left:
       <div class="agent-row"><span>Funding & liquidation</span><span class="state">STANDBY</span></div>
       <div class="agent-row"><span>Portfolio & risk</span><span class="state">STANDBY</span></div>
       <div class="agent-row"><span>Macro & sentiment</span><span class="state">STANDBY</span></div>
-      <div class="tiny">AGENTS ACTIVATE AFTER VALID DATA SOURCES ARE CONFIGURED.</div>
+      <div class="tiny">15 DETERMINISTIC SPECIALISTS RUN FROM THE LIVE SCAN PANEL BELOW.</div>
     </div>
-    """,unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
 with center:
-    st.markdown("""
+    st.markdown(
+        """
     <div class="center-stage">
       <div class="stage-head"><span class="panel-title">03 / Neural orchestration map</span><span class="pill">15-NODE DESIGN</span></div>
       <svg class="stage-svg" viewBox="0 0 600 390" xmlns="http://www.w3.org/2000/svg">
@@ -96,18 +115,21 @@ with center:
         <g fill="#dffaff" font-size="9" text-anchor="middle" font-weight="600"><text x="300" y="58">TECHNICAL</text><text x="300" y="71">ANALYSIS</text><text x="150" y="111">MARKET</text><text x="150" y="124">HEALTH</text><text x="450" y="111">ORDER</text><text x="450" y="124">FLOW</text><text x="160" y="266">RISK</text><text x="160" y="279">ENGINE</text><text x="440" y="266">DERIVATIVES</text><text x="440" y="279">& FUNDING</text><text x="300" y="317">PORTFOLIO</text><text x="300" y="330">INTELLIGENCE</text></g></g>
         <g fill="#719cb7" font-size="8" letter-spacing="1"><text x="300" y="12" text-anchor="middle">SIGNAL INTELLIGENCE</text><text x="300" y="382" text-anchor="middle">CONSENSUS • VETO • AUDIT • PAPER SIMULATION</text></g>
       </svg>
-      <div class="stage-foot"><div><b>15</b><small>PLANNED AGENTS</small></div><div><b>0</b><small>ACTIVE SIGNALS</small></div><div><b>0</b><small>OPEN SIMULATIONS</small></div></div>
+      <div class="stage-foot"><div><b>15</b><small>SPECIALIST AGENTS</small></div><div><b>0</b><small>ACTIVE SIGNALS</small></div><div><b>0</b><small>OPEN SIMULATIONS</small></div></div>
     </div><br>
     <div class="panel"><div class="panel-title">04 / Market intelligence feed</div>
-      <div class="notice">No exchange provider is connected yet. Live market values, signals and performance metrics are intentionally not fabricated.</div><div class="divider"></div>
+      <div class="notice">OKX public linear-swap candles are available for on-demand live research scans. Other unsupported metrics remain blank until a verified feed is integrated.</div><div class="divider"></div>
       <div class="metric-grid"><div class="metric"><small>MARKET REGIME</small><b>UNAVAILABLE</b></div><div class="metric"><small>TOP OPPORTUNITY</small><b>—</b></div><div class="metric"><small>BTC / USDT</small><b>—</b></div><div class="metric"><small>FUNDING RATE</small><b>—</b></div></div>
     </div>
-    """,unsafe_allow_html=True)
+    """,
+        unsafe_allow_html=True,
+    )
 
 with right:
-    st.markdown("""
+    st.markdown(
+        """
     <div class="panel"><div class="panel-title">05 / Risk command</div><div class="eyebrow">GLOBAL RISK STATUS</div><div class="big" style="color:#ffc66d">PROTECTED</div>
-      <div class="muted">No orders can be submitted. Risk controls remain fail-closed until validated market data and simulation workflows are available.</div><div class="divider"></div>
+      <div class="muted">No orders can be submitted. Market analysis is isolated from exchange wallet balances and account equity. Paper position sizing will use a separate virtual ledger, not your real wallet.</div><div class="divider"></div>
       <div class="agent-row"><span>Live execution</span><span class="pill warn">BLOCKED</span></div><div class="agent-row"><span>Daily loss limit</span><span class="state">NOT CONFIGURED</span></div>
       <div class="agent-row"><span>Portfolio exposure</span><span class="state">NO DATA</span></div><div class="agent-row"><span>Liquidation monitor</span><span class="state">STANDBY</span></div><div class="agent-row"><span>Correlation guard</span><span class="state">STANDBY</span></div>
     </div><br>
@@ -120,14 +142,20 @@ with right:
       <div class="agent-row"><span>Live order interface</span><span style="color:#64f0bc">ABSENT</span></div><div class="agent-row"><span>Mock-data signal gate</span><span style="color:#64f0bc">ENABLED</span></div>
       <div class="agent-row"><span>Unsupported capability gate</span><span style="color:#64f0bc">ENABLED</span></div>
     </div><br>
-    <div class="panel"><div class="panel-title">07 / Provider matrix</div><div class="agent-row"><span>Nobitex</span><span class="state">NOT CONNECTED</span></div><div class="agent-row"><span>Other adapters</span><span class="state">PLUGGABLE</span></div><div class="tiny">CAPABILITIES VERIFIED PER MARKET AND INSTRUMENT. NO FUTURES SUPPORT IS ASSUMED.</div></div>
-    """,unsafe_allow_html=True)
+    <div class="panel"><div class="panel-title">07 / Provider matrix</div><div class="agent-row"><span>OKX linear swaps</span><span class="state">PUBLIC FEED</span></div><div class="agent-row"><span>Bybit</span><span class="state">HTTP 403 HERE</span></div><div class="agent-row"><span>Nobitex</span><span class="state">SPOT ONLY / PROBED</span></div><div class="tiny">CAPABILITIES VERIFIED PER MARKET AND INSTRUMENT. NO FUTURES SUPPORT IS ASSUMED.</div></div>
+    """,
+        unsafe_allow_html=True,
+    )
 
 
 st.markdown("<div style='height:10px'></div>", unsafe_allow_html=True)
-st.markdown('<div class="panel-title">08 / ChartAnalyzer research bridge</div>', unsafe_allow_html=True)
+st.markdown(
+    '<div class="panel-title">08 / ChartAnalyzer research bridge</div>', unsafe_allow_html=True
+)
 if not settings.chartanalyzer_enabled:
-    st.info("ChartAnalyzer bridge is disabled. Enable it in .env after starting the separate ChartAnalyzer API.")
+    st.info(
+        "ChartAnalyzer bridge is disabled. Enable it in .env after starting the separate ChartAnalyzer API."
+    )
 else:
     ca = ChartAnalyzerClient(
         settings.chartanalyzer_base_url,
@@ -147,7 +175,9 @@ else:
                 st.warning(f"Overview unavailable: {overview.detail}")
     else:
         st.warning(f"ChartAnalyzer is not reachable: {health.detail}")
-    st.caption("GET-only research bridge. No exchange credentials or order endpoints are exposed to Atlas.")
+    st.caption(
+        "GET-only research bridge. No exchange credentials or order endpoints are exposed to Atlas."
+    )
 
 st.markdown('<div class="panel-title">09 / Bybit public market data</div>', unsafe_allow_html=True)
 st.caption(
@@ -167,22 +197,16 @@ with health_col:
 with action_col:
     with st.form("bybit_ohlcv_form"):
         symbol = st.text_input("Symbol", value="BTCUSDT", max_chars=30)
-        timeframe = st.selectbox(
-            "Timeframe", ["1m", "5m", "15m", "1h", "4h", "1d"]
-        )
+        timeframe = st.selectbox("Timeframe", ["1m", "5m", "15m", "1h", "4h", "1d"])
         candle_limit = st.number_input("Candles", min_value=10, max_value=500, value=100)
         submitted = st.form_submit_button("Fetch public candles")
     if submitted:
         try:
-            candles = bybit.fetch_ohlcv(
-                symbol, timeframe, int(candle_limit)
-            )
+            candles = bybit.fetch_ohlcv(symbol, timeframe, int(candle_limit))
             if not candles:
                 st.warning("Bybit returned no candles; no market values are displayed.")
             else:
-                st.success(
-                    f"Received {len(candles)} {market_type} candles from Bybit."
-                )
+                st.success(f"Received {len(candles)} {market_type} candles from Bybit.")
                 st.dataframe(
                     [
                         {
@@ -195,7 +219,7 @@ with action_col:
                         }
                         for candle in candles
                     ],
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
         except (BybitMarketDataError, ValueError) as exc:
@@ -205,4 +229,124 @@ st.caption(
     "freshness and instrument support must be checked by downstream gates."
 )
 
-st.markdown('<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',unsafe_allow_html=True)
+st.markdown(
+    '<div class="panel-title">10 / Live futures agent run • OKX public feed</div>',
+    unsafe_allow_html=True,
+)
+st.caption(
+    "Runs the 15 deterministic specialist agents against confirmed OKX USDT-swap candles. "
+    "Public read-only market data only; no API key, account access, or order execution."
+)
+with st.form("atlas_live_agent_scan"):
+    scan_col1, scan_col2, scan_col3 = st.columns([1.2, 1, 1])
+    with scan_col1:
+        scan_symbol = st.text_input("Linear swap symbol", value="BTCUSDT", max_chars=24)
+    with scan_col2:
+        scan_timeframe = st.selectbox("Agent timeframe", ["5m", "15m", "1h", "4h"], index=1)
+    with scan_col3:
+        scan_limit = st.selectbox("Confirmed candles", [80, 120, 200, 300], index=1)
+    run_scan = st.form_submit_button("RUN 15 SPECIALIST AGENTS", type="primary")
+
+if run_scan:
+    try:
+        provider = OKXMarketDataProvider()
+        candles = provider.fetch_ohlcv(scan_symbol.strip().upper(), scan_timeframe, int(scan_limit))
+        derivatives_metrics = provider.fetch_derivatives_metrics(scan_symbol.strip().upper())
+        interval_seconds = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400}[scan_timeframe]
+        scan = analyze_candles(
+            candles,
+            max_age_seconds=interval_seconds * 2 + 60,
+            market_metrics=derivatives_metrics,
+        )
+        st.session_state["atlas_last_scan"] = scan
+        st.session_state["atlas_last_scan_error"] = None
+    except (OKXMarketDataError, ValueError) as exc:
+        st.session_state["atlas_last_scan_error"] = str(exc)
+        st.session_state.pop("atlas_last_scan", None)
+
+if st.session_state.get("atlas_last_scan_error"):
+    st.error(f"Live scan unavailable: {st.session_state['atlas_last_scan_error']}")
+
+scan = st.session_state.get("atlas_last_scan")
+if scan is not None:
+    st.success(
+        f"Executed {len(scan.agent_results)} agent evaluations using "
+        f"{scan.source.upper()} confirmed {scan.timeframe} candles."
+    )
+    metric_cols = st.columns(4)
+    metric_cols[0].metric("Last price", f"{scan.latest_price:,.4f}")
+    metric_cols[1].metric("RSI (14)", f"{scan.context['rsi']:.2f}")
+    metric_cols[2].metric("ATR %", f"{scan.context['atr_pct']:.3f}%")
+    metric_cols[3].metric("Data age", f"{scan.data_age_seconds:.0f}s")
+    st.caption(
+        f"{scan.symbol} • candle UTC: {scan.latest_timestamp.isoformat()} • source: {scan.source}"
+    )
+    if scan.data_quality.allowed:
+        st.success("Market-data quality gate: PASS")
+    else:
+        st.warning("Market-data quality gate: HOLD — " + "; ".join(scan.data_quality.reasons))
+
+    if scan.consensus.side.value == "HOLD":
+        st.warning(
+            "Agent consensus: HOLD. No paper entry is authorized. "
+            + "; ".join(scan.consensus.reasons)
+        )
+    else:
+        st.info(
+            f"Research consensus: {scan.consensus.side.value} "
+            f"({scan.consensus.score:.1%}). This is not an order instruction."
+        )
+
+    st.dataframe(
+        [
+            {
+                "Agent": result.agent,
+                "Side": result.side.value,
+                "Score": round(result.score, 3),
+                "Eligible": result.eligible,
+                "Veto": result.veto,
+                "Evidence": "; ".join(result.reasons),
+            }
+            for result in scan.agent_results
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+    derivative_cols = st.columns(4)
+    derivative_cols[0].metric(
+        "Funding rate",
+        f"{scan.context['funding_rate'] * 100:.4f}%"
+        if "funding_rate" in scan.context
+        else "Unavailable",
+    )
+    derivative_cols[1].metric(
+        "Open interest",
+        f"{scan.context['open_interest']:,.2f} BTC"
+        if "open_interest" in scan.context
+        else "Unavailable",
+    )
+    derivative_cols[2].metric(
+        "Order-book imbalance",
+        f"{scan.context['order_flow_imbalance'] * 100:+.1f}%"
+        if "order_flow_imbalance" in scan.context
+        else "Unavailable",
+    )
+    derivative_cols[3].metric(
+        "Liquidation imbalance",
+        f"{scan.context['liquidation_imbalance'] * 100:+.1f}%"
+        if "liquidation_imbalance" in scan.context
+        else "Unavailable",
+    )
+    st.info(
+        "OKX supplies funding, current open interest, order-book depth and recent liquidation "
+        "snapshots. Wallet balances and account equity are not requested or passed to any agent. "
+        "Paper sizing will use a separate virtual ledger; it cannot change the market-direction votes."
+    )
+
+latest_scan = st.session_state.get("atlas_last_scan")
+st.markdown(render_neural_map(latest_scan), unsafe_allow_html=True)
+
+st.markdown(
+    '<div class="footerline">ATLAS TRADING AI • INTELLIGENCE BEFORE EXECUTION • RESEARCH / BACKTEST / PAPER ONLY</div>',
+    unsafe_allow_html=True,
+)

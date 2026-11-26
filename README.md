@@ -8,7 +8,7 @@ A modular, exchange-agnostic research platform for market scanning, technical an
 
 ## Project status
 
-This is the initial project foundation. Exchange adapters and specialist agents are introduced incrementally and must be validated against official exchange documentation before being treated as production-ready.
+The local Windows dashboard now runs a live research scan: confirmed OKX USDT-swap candles plus current funding, open interest, order-book depth and recent liquidation snapshots are checked and passed to all 15 deterministic specialist agents. This is an early research milestone, not a production trading system. Historical open-interest change, sentiment and the paper portfolio ledger remain incomplete; missing evidence fails closed.
 
 ## Supported design
 
@@ -26,7 +26,7 @@ This is the initial project foundation. Exchange adapters and specialist agents 
 ## Quick start (PowerShell)
 
 ```powershell
-cd C:\AtlasTrading
+cd C:\AtlasTrading-Git
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
@@ -37,10 +37,13 @@ streamlit run app.py
 
 ## Safety defaults
 
-- `DRY_RUN=true`
-- `LIVE_TRADING_ENABLED=false`
-- No live-order API methods are implemented.
+- `core/exchange.py` pins `DRY_RUN = True` and `LIVE_TRADING_ENABLED = False`.
+- `place_order()` always raises; no live-order API method or authenticated exchange client exists.
+- OKX V5 public linear-swap candles, funding, current open interest, order-book depth and recent liquidation snapshots feed the live research scan; no API key is required.
+- Bybit public adapter remains available, but its API returned HTTP 403 from the current network during validation.
+- Nobitex public spot data is reachable, but no Nobitex futures capability is assumed or used for perpetual trading.
 - Missing, stale, invalid, or unsupported critical data must result in HOLD/REJECT, never a guessed trade.
+- Exchange wallet balances, account equity and live positions are not read by the market-analysis pipeline and cannot affect specialist votes or directional consensus. Future paper sizing will use a separate virtual ledger with its own simulated starting capital.
 
 ## Initial architecture
 
@@ -71,10 +74,14 @@ tests/
 ## Roadmap
 
 - [x] Repository foundation and safety defaults
-- [ ] Market-data contracts and provider capability registry
-- [ ] Validated exchange adapters
-- [ ] Scanner and technical indicators
-- [ ] Specialist agents and veto-based orchestrator
+- [x] Market-data contracts and provider capability registry foundation
+- [x] Read-only OKX linear-swap candle adapter
+- [x] First live scanner with EMA, RSI, ATR, volume, support/resistance and price-action context
+- [x] Fifteen deterministic specialist agents and veto-based orchestrator
+- [ ] Additional validated exchange adapters (including Nobitex only for documented supported markets)
+- [x] OKX funding, current open-interest, order-book depth and liquidation-snapshot adapters
+- [ ] Historical open-interest change and sentiment adapters
+- [ ] Paper portfolio ledger and portfolio-capacity approval
 - [ ] Historical backtesting
 - [ ] Paper-trading ledger and audit trail
 - [ ] Dashboard, observability, and expanded test coverage

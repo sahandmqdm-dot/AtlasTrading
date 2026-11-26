@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from atlas.market_data.base import MarketDataProvider, OHLCV, ProviderCapabilities
+from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
 
 _INTERVALS = {
     "1m": "1",
@@ -142,9 +142,7 @@ class BybitMarketDataProvider(MarketDataProvider):
                 open_price, high, low, close, volume = values
                 if min(open_price, high, low, close) <= 0:
                     raise BybitMarketDataError("Bybit returned non-positive price")
-                if high < max(open_price, close, low) or low > min(
-                    open_price, close, high
-                ):
+                if high < max(open_price, close, low) or low > min(open_price, close, high):
                     raise BybitMarketDataError("Bybit returned inconsistent OHLC values")
                 candles.append(
                     OHLCV(
