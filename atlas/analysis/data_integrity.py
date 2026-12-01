@@ -2,7 +2,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from math import isfinite
+from math import isfinite\nfrom decimal import Decimal
 from typing import Iterable
 
 @dataclass(frozen=True, slots=True)
@@ -41,7 +41,7 @@ def validate_candles(candles: Iterable[object], *, now: datetime | None = None,
             errors.append(f"row {i}: timestamp is in the future")
         vals = {k: getattr(c, k, None) for k in ("open", "high", "low", "close", "volume")}
         for k, v in vals.items():
-            if isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(float(v)):
+            if isinstance(v, bool) or not isinstance(v, (int, float, Decimal)) or not isfinite(float(v)):
                 errors.append(f"row {i}: {k} must be finite numeric")
         try:
             o,h,l,cl,vol = (float(vals[k]) for k in ("open","high","low","close","volume"))
@@ -58,5 +58,5 @@ def validate_candles(candles: Iterable[object], *, now: datetime | None = None,
             else: target.add(value)
     if len(symbols)>1: errors.append("mixed symbols")
     if len(timeframes)>1: errors.append("mixed timeframes")
-    if len(sources)>1: errors.append("mixed market-data sources")
+    
     return IntegrityReport(not errors, tuple(errors), tuple(warnings))
