@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from math import isfinite
 from statistics import fmean
 
-from atlas.analysis.data_integrity import validate_candles\nfrom atlas.agents.base import AgentResult
+from atlas.analysis.data_integrity import validate_candles
+from atlas.agents.base import AgentResult
 from atlas.agents.orchestrator import decide
 from atlas.agents.specialists import build_default_agents
 from atlas.market_data.base import OHLCV
@@ -152,8 +153,11 @@ def analyze_candles(
     if len({candle.timestamp for candle in ordered}) != len(ordered):
         raise ValueError("Candle set contains duplicate timestamps")
 
-    latest = ordered[-1]
     current_time = now or datetime.now(UTC)
+    integrity = validate_candles(ordered, now=current_time)
+    if not integrity.valid:
+        raise ValueError("Market candle integrity failure: " + "; ".join(integrity.errors))
+    latest = ordered[-1]
     if current_time.tzinfo is None or current_time.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     age_seconds = max(0.0, (current_time - latest.timestamp).total_seconds())
