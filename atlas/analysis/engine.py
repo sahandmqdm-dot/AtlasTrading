@@ -139,24 +139,13 @@ def analyze_candles(
     if max_age_seconds <= 0:
         raise ValueError("max_age_seconds must be positive")
 
-    ordered = sorted(candles, key=lambda candle: candle.timestamp)
-    if any(
-        candle.timestamp.tzinfo is None
-        or candle.timestamp.utcoffset() is None
-        or candle.close <= 0
-        or candle.high <= 0
-        or candle.low <= 0
-        or candle.volume < 0
-        for candle in ordered
-    ):
-        raise ValueError("Candle set contains invalid timestamps or OHLCV values")
-    if len({candle.timestamp for candle in ordered}) != len(ordered):
-        raise ValueError("Candle set contains duplicate timestamps")
-
     current_time = now or datetime.now(UTC)
-    integrity = validate_candles(ordered, now=current_time)
+    if current_time.tzinfo is None or current_time.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    integrity = validate_candles(candles, now=current_time)
     if not integrity.valid:
         raise ValueError("Market candle integrity failure: " + "; ".join(integrity.errors))
+    ordered = sorted(candles, key=lambda candle: candle.timestamp)
     latest = ordered[-1]
     if current_time.tzinfo is None or current_time.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
