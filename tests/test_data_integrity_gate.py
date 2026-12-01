@@ -44,3 +44,19 @@ def test_mixed_symbols_fail():
     now=datetime.now(timezone.utc)
     c=make(now-timedelta(minutes=1)); d=make(now); d.symbol="ETH-USDT-SWAP"
     assert not validate_candles([c,d],now=now).valid
+
+
+def test_gap_is_reported_as_warning_without_invalidating_series():
+    now = datetime.now(timezone.utc)
+    report = validate_candles([make(now - timedelta(minutes=10)), make(now)], now=now)
+    assert report.valid
+    assert any("gap detected" in warning for warning in report.warnings)
+
+
+def test_unsupported_timeframe_gap_detection_warns():
+    now = datetime.now(timezone.utc)
+    row = make(now)
+    row.timeframe = "custom"
+    report = validate_candles([row], now=now)
+    assert report.valid
+    assert any("unsupported timeframe" in warning for warning in report.warnings)
