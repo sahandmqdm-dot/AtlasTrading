@@ -117,3 +117,10 @@ def test_invalid_derivatives_metric_is_rejected():
             now=rows[-1].timestamp + timedelta(seconds=10),
             market_metrics={"order_flow_imbalance": 2.0},
         )
+
+
+def test_engine_rejects_unsorted_input_instead_of_silently_sorting():
+    rows = _candles()
+    rows[1], rows[2] = rows[2], rows[1]
+    with pytest.raises(ValueError, match="timestamps are not strictly increasing"):
+        analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
