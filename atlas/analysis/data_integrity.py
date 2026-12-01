@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from math import isfinite
 from typing import Iterable
+
+from atlas.contracts.market_data import detect_gaps
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,6 +16,18 @@ class IntegrityReport:
     valid: bool
     errors: tuple[str, ...]
     warnings: tuple[str, ...]
+
+
+def _timeframe_seconds(timeframe: str) -> int | None:
+    """Convert common timeframe labels to seconds."""
+    if len(timeframe) < 2 or not timeframe[:-1].isdigit():
+        return None
+    count = int(timeframe[:-1])
+    units = {"m": 60, "h": 3600, "d": 86400, "w": 604800}
+    unit = timeframe[-1].lower()
+    if count <= 0 or unit not in units:
+        return None
+    return count * units[unit]
 
 
 def _finite_number(value: object) -> bool:
@@ -105,5 +119,21 @@ def validate_candles(
         errors.append("mixed symbols")
     if len(timeframes) > 1:
         errors.append("mixed timeframes")
+
+    if not errors and len(timeframes) == 1:
+        timeframe = next(iter(timeframes))
+        seconds = _timeframe_seconds(timeframe)
+        if seconds is None:
+            warnings.append(f"gap detection skipped: unsupported timeframe {timeframe}")
+        else:
+            gap_report = detect_gaps(
+                [getattr(row, "timestamp") for row in rows],
+                interval=timedelta(seconds=seconds),
+            )
+            for previous, current, missing in gap_report.gaps:
+                warnings.append(
+                    f"gap detected between {previous.isoformat()} and {current.isoformat()}: "
+                    f"{missing.total_seconds():g}s missing"
+                )
 
     return IntegrityReport(not errors, tuple(errors), tuple(warnings))
