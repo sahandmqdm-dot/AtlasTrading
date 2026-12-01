@@ -124,3 +124,24 @@ def test_engine_rejects_unsorted_input_instead_of_silently_sorting():
     rows[1], rows[2] = rows[2], rows[1]
     with pytest.raises(ValueError, match="timestamps are not strictly increasing"):
         analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+
+
+def test_engine_exposes_non_blocking_candle_gap_warnings():
+    rows = _candles()
+    shift = timedelta(minutes=15)
+    for index in range(41, len(rows)):
+        row = rows[index]
+        rows[index] = OHLCV(
+            timestamp=row.timestamp + shift,
+            open=row.open,
+            high=row.high,
+            low=row.low,
+            close=row.close,
+            volume=row.volume,
+            symbol=row.symbol,
+            timeframe=row.timeframe,
+            source=row.source,
+        )
+    scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+    assert scan.data_quality.allowed
+    assert any("gap detected" in warning for warning in scan.integrity_warnings)
