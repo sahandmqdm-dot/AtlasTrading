@@ -8,7 +8,7 @@ from decimal import Decimal
 from math import isfinite
 from typing import Iterable
 
-from atlas.contracts.market_data import detect_gaps
+from atlas.contracts.market_data import CandleContract, detect_gaps
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +107,23 @@ def validate_candles(
                 errors.append(f"row {index}: low violates OHLC bounds")
             if volume < 0:
                 errors.append(f"row {index}: volume cannot be negative")
+
+
+        if not invalid_numeric:
+            try:
+                CandleContract(
+                    timestamp=timestamp,
+                    symbol=getattr(candle, "symbol", ""),
+                    timeframe=getattr(candle, "timeframe", ""),
+                    source=getattr(candle, "source", ""),
+                    open=Decimal(str(fields["open"])),
+                    high=Decimal(str(fields["high"])),
+                    low=Decimal(str(fields["low"])),
+                    close=Decimal(str(fields["close"])),
+                    volume=Decimal(str(fields["volume"])),
+                )
+            except (ValueError, TypeError, ArithmeticError) as exc:
+                errors.append(f"row {index}: contract validation failed: {exc}")
 
         for name, collection in (("symbol", symbols), ("timeframe", timeframes)):
             value = getattr(candle, name, None)
