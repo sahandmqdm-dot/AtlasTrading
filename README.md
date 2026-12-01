@@ -45,7 +45,7 @@ streamlit run app.py
 - Missing, stale, invalid, or unsupported critical data must result in HOLD/REJECT, never a guessed trade.
 - Exchange wallet balances, account equity and live positions are not read by the market-analysis pipeline and cannot affect specialist votes or directional consensus. Future paper sizing will use a separate virtual ledger with its own simulated starting capital.
 
-## Initial architecture
+## Quant intelligence upgrades\n\nThe `quant-upgrade-v1` branch introduces independent modules for strict OHLC integrity checks, transparent regime classification, evidence aggregation with source-group de-duplication, and decimal-based paper position sizing/portfolio risk caps. These components are modular and are not yet wired into live order execution. All trading remains paper-only.\n\n## Initial architecture
 
 ```text
 app.py
