@@ -2,7 +2,7 @@ name: Python quality
 
 on:
   push:
-    branches: [main]
+    branches: [main, quant-upgrade-v1]
   pull_request:
     branches: [main]
 
