@@ -27,6 +27,7 @@ class MarketScan:
     context: dict[str, float | str | bool]
     agent_results: tuple[AgentResult, ...]
     consensus: AgentResult
+    integrity_warnings: tuple[str, ...]
 
 
 def _ema(values: list[float], period: int) -> float:
@@ -210,4 +211,5 @@ def analyze_candles(
         context=context,
         agent_results=results,
         consensus=consensus,
+        integrity_warnings=integrity.warnings,
     )
