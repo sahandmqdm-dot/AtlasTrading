@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
-from collections.abc import Mapping
-
 
 
 class DataRequirement(str, Enum):
@@ -41,11 +40,18 @@ def validate_requirements(
     requirements: StrategyRequirements,
     context: Mapping[DataRequirement | str, object],
 ) -> RequirementCheck:
-    """Stop only this strategy when its required context is absent or explicitly null."""
-    normalized = {key.value if isinstance(key, DataRequirement) else key: value for key, value in context.items()}
+    """Stop only a strategy when its required context is absent or null."""
+    normalized = {
+        key.value if isinstance(key, DataRequirement) else key: value
+        for key, value in context.items()
+    }
+    relevant = requirements.required | requirements.optional
     available = tuple(sorted(
-        item for item in requirements.required | requirements.optional
-        if normalized.get(item.value) is not None
+        (item for item in relevant if normalized.get(item.value) is not None),
+        key=lambda item: item.value,
     )
-    missing = tuple(sorted(item for item in requirements.required if normalized.get(item.value) is None))
+    missing = tuple(sorted(
+        (item for item in requirements.required if normalized.get(item.value) is None),
+        key=lambda item: item.value,
+    ))
     return RequirementCheck(not missing, missing, available)
