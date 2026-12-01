@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from math import isfinite
 from statistics import fmean
 
-from atlas.agents.base import AgentResult
+from atlas.analysis.data_integrity import validate_candles\nfrom atlas.agents.base import AgentResult
 from atlas.agents.orchestrator import decide
 from atlas.agents.specialists import build_default_agents
 from atlas.market_data.base import OHLCV
