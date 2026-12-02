@@ -132,7 +132,12 @@ def evaluate_forecast(
         expected = anchor_at + interval * offset
         if expected not in by_timestamp:
             latest = stamps[-1]
-            status = EvaluationStatus.INVALID if latest >= expected else EvaluationStatus.PENDING
+            expected_close = expected + interval
+            status = (
+                EvaluationStatus.INVALID
+                if latest >= expected or as_of.astimezone(timezone.utc) >= expected_close
+                else EvaluationStatus.PENDING
+            )
             reason = (
                 f"missing expected candle at {expected.isoformat()}"
                 if status == EvaluationStatus.INVALID
