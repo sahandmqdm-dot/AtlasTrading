@@ -36,6 +36,7 @@ def test_engine_runs_all_fifteen_agents_without_wallet_balance_veto():
     assert len(scan.agent_results) == 15
     assert scan.data_quality.allowed is True
     assert scan.source == "okx"
+    assert scan.context["regime_label"] == "range_or_transition"
     assert scan.consensus.side == SignalSide.HOLD
     assert scan.consensus.veto is True
     assert scan.evidence.accepted is False
