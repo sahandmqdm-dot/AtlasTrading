@@ -1,4 +1,5 @@
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -67,9 +68,7 @@ def test_forecast_id_collision_is_rejected(tmp_path):
     store = ForecastStore(tmp_path / "ledger.sqlite3")
     store.save_forecast(make_forecast())
     with pytest.raises(ValueError, match="different forecast data"):
-        store.save_forecast(make_forecast().__class__(
-            **{**make_forecast().__dict__, "agent": "different"}
-        ))
+        store.save_forecast(replace(make_forecast(), agent="different"))
 
 
 def test_outcome_before_forecast_creation_is_rejected(tmp_path):
