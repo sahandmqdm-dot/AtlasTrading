@@ -254,7 +254,11 @@ class LiveExecutionController:
     def disarm(self) -> None:
         """Disarm immediately and invalidate every pending authorization."""
         with self._lock:
-            self._mode = ExecutionMode.HALTED if self._kill_latched else ExecutionMode.LIVE_DISARMED
+            self._mode = (
+                ExecutionMode.HALTED
+                if self._kill_latched
+                else (ExecutionMode.PAPER if self._dry_run else ExecutionMode.LIVE_DISARMED)
+            )
             self._tickets.clear()
             self._grants.clear()
 
@@ -276,7 +280,7 @@ class LiveExecutionController:
             if confirmation != self.RESET_PHRASE:
                 raise ExecutionBlocked("explicit emergency-stop reset confirmation is required")
             self._kill_latched = False
-            self._mode = ExecutionMode.LIVE_DISARMED
+            self._mode = ExecutionMode.PAPER if self._dry_run else ExecutionMode.LIVE_DISARMED
             self._tickets.clear()
             self._grants.clear()
 
