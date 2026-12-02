@@ -75,9 +75,13 @@ class ProviderHistoryFetcher:
                 f"requested range needs {requested} bars; adapter limit is {self._max_candles}"
             )
 
-        # The existing provider contract returns the most recent window only.
-        # Missing old anchors remain missing; no nearest-candle fallback is allowed.
-        bars = self._provider.fetch_ohlcv(symbol, timeframe, limit=requested)
+        # Prefer an exchange-native exact-range endpoint when available.
+        # Otherwise retain the deliberately bounded recent-window fallback.
+        range_fetcher = getattr(self._provider, "fetch_ohlcv_range", None)
+        if callable(range_fetcher):
+            bars = range_fetcher(symbol, timeframe, start_utc, end_utc)
+        else:
+            bars = self._provider.fetch_ohlcv(symbol, timeframe, limit=requested)
         selected: list[OHLCV] = []
         for bar in bars:
             if (
