@@ -10,12 +10,9 @@ from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 from atlas.market_data.bybit import BybitMarketDataError, BybitMarketDataProvider
 from atlas.market_data.okx import OKXMarketDataError, OKXMarketDataProvider
 from atlas.safety import live_execution_check
-from atlas.execution_control import (
-    ExecutionBlocked,
-    ExecutionMode,
-    LiveExecutionController,
-    LiveReadiness,
-)
+from pathlib import Path
+
+from atlas.execution_state_store import RESET_PHRASE, SQLiteExecutionStateStore
 from atlas.ui.neural_map import render_neural_map
 
 st.set_page_config(
@@ -454,28 +451,75 @@ st.markdown(
     '<div class="panel-title">11 / Live execution interlock</div>',
     unsafe_allow_html=True,
 )
-execution_controller = LiveExecutionController()
-execution_status = execution_controller.status()
+# Durable state is local to this host. The dashboard has no verified user
+# authentication yet, so audit identity is explicitly a local UI label.
+control_store = SQLiteExecutionStateStore(
+    Path(__file__).resolve().parent / "runtime" / "atlas_execution.sqlite3"
+)
+execution_status = control_store.snapshot()
 execution_left, execution_right = st.columns([1.2, 1])
 with execution_left:
-    st.toggle(
-        "Enable live order routing",
-        value=execution_status.mode is ExecutionMode.LIVE_ARMED,
-        disabled=True,
-        help="Locked in this release: no authenticated broker adapter or production release is available.",
-        key="atlas_live_order_routing_locked",
+    requested = st.toggle(
+        "Request live trading review",
+        value=execution_status.live_requested,
+        disabled=execution_status.kill_switch_latched,
+        help="Records intent only. PAPER mode and DRY_RUN remain enforced; no orders can be sent.",
+        key="atlas_live_request_toggle",
     )
+    if requested != execution_status.live_requested:
+        if requested:
+            control_store.request_live(actor="local-dashboard")
+        else:
+            control_store.disarm(actor="local-dashboard")
+        st.rerun()
     st.caption(
-        "The control plane supports explicit arming and per-order authorization, "
-        "but production order routing remains disabled."
+        "This switch records an auditable request only. It cannot arm an exchange "
+        "connection, authorize an order, or change PAPER mode."
     )
 with execution_right:
-    st.metric("Execution mode", execution_status.mode.value)
-    st.metric("Live release capability", "DISABLED")
+    st.metric("Execution mode", execution_status.mode)
+    st.metric("Live request", "REQUESTED" if execution_status.live_requested else "OFF")
+    st.metric("Emergency stop", "LATCHED" if execution_status.kill_switch_latched else "CLEAR")
+
+stop_col, reset_col = st.columns([1, 1])
+with stop_col:
+    if st.button("EMERGENCY STOP", type="primary", use_container_width=True):
+        control_store.emergency_stop(actor="local-dashboard", reason="Dashboard emergency stop")
+        st.rerun()
+with reset_col:
+    reset_phrase = st.text_input("Reset phrase", type="password", key="atlas_kill_reset_phrase")
+    if st.button("Reset to PAPER", use_container_width=True):
+        try:
+            control_store.reset_kill_switch(
+                actor="local-dashboard", confirmation=reset_phrase
+            )
+            st.success("Emergency stop reset. Execution remains PAPER.")
+            st.rerun()
+        except RuntimeError as exc:
+            st.error(str(exc))
+
+audit = control_store.audit_events(limit=20)
+if audit:
+    st.dataframe(
+        [
+            {
+                "Time (UTC)": event["occurred_at"],
+                "Actor": event["actor"],
+                "Action": event["action"],
+                "Mode": f"{event['previous_mode']} → {event['next_mode']}",
+                "Revision": event["revision"],
+            }
+            for event in audit
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
 st.warning(
-    "LIVE TRADING LOCKED — DRY_RUN is enabled, the production release gate is disabled, "
-    "and no exchange order adapter is connected. Public market-data connectivity does not "
-    "grant account access or trading capability."
+    "LIVE TRADING LOCKED — DRY_RUN is enabled, LIVE_TRADING_ENABLED is false, "
+    "and no exchange order adapter exists. The request toggle is not a trading "
+    "authorization. This local dashboard is not authenticated; do not expose it "
+    "to an untrusted network."
 )
 
 latest_scan = st.session_state.get("atlas_last_scan")
