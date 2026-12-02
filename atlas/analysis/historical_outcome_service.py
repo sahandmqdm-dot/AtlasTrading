@@ -17,6 +17,7 @@ from atlas.analysis.forecast_evaluator import (
     evaluate_forecast,
 )
 from atlas.analysis.forecast_ledger import ForecastRecord
+from atlas.analysis.performance import AgentPerformance, evaluate_agent_performance
 from atlas.analysis.forecast_store import ForecastStore
 from atlas.market_data.base import OHLCV
 
@@ -84,3 +85,12 @@ class HistoricalOutcomeService:
         if result.status == EvaluationStatus.READY and result.outcome is not None:
             persisted = self._store.save_outcome(result.outcome)
         return HistoricalEvaluationResult(result, persisted)
+
+    def performance_report(
+        self, *, as_of: datetime, min_samples: int = 30
+    ) -> tuple[AgentPerformance, ...]:
+        """Build descriptive reports only from outcomes observable at the snapshot."""
+        forecasts, outcomes = self._store.load_records(as_of=as_of)
+        return evaluate_agent_performance(
+            forecasts, outcomes, as_of=as_of, min_samples=min_samples
+        )
