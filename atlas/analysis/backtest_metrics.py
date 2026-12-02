@@ -63,7 +63,9 @@ def calculate_backtest_metrics(
     equity = float(initial_equity)
     peak = equity
     max_drawdown = 0.0
+    period_pnls: list[float] = []
     for value in returns:
+        period_pnls.append(equity * float(value))
         equity *= 1.0 + float(value)
         peak = max(peak, equity)
         if peak > 0:
@@ -89,8 +91,8 @@ def calculate_backtest_metrics(
             * sqrt(periods_per_year)
         )
 
-    positive = sum(value for value in returns if value > 0)
-    negative = abs(sum(value for value in returns if value < 0))
+    positive = sum(value for value in period_pnls if value > 0)
+    negative = abs(sum(value for value in period_pnls if value < 0))
     profit_factor = positive / negative if negative > 0 else None
 
     return BacktestMetrics(
