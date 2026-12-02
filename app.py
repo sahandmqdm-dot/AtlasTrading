@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import streamlit as st
 
 from atlas.analysis.engine import analyze_candles
@@ -10,9 +12,7 @@ from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 from atlas.market_data.bybit import BybitMarketDataError, BybitMarketDataProvider
 from atlas.market_data.okx import OKXMarketDataError, OKXMarketDataProvider
 from atlas.safety import live_execution_check
-from pathlib import Path
-
-from atlas.execution_state_store import RESET_PHRASE, SQLiteExecutionStateStore
+from atlas.execution_state_store import SQLiteExecutionStateStore
 from atlas.ui.neural_map import render_neural_map
 
 st.set_page_config(
