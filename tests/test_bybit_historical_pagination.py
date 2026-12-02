@@ -35,3 +35,10 @@ def test_bybit_range_fetch_rejects_unaligned_and_naive_bounds():
         provider.fetch_ohlcv_range("BTCUSDT", "15m", datetime(2026, 1, 1, 0, 1, tzinfo=UTC), end)
     with pytest.raises(ValueError, match="timezone-aware"):
         provider.fetch_ohlcv_range("BTCUSDT", "15m", datetime(2026, 1, 1), end)
+
+
+def test_bybit_range_fetch_rejects_weekly_epoch_ambiguity():
+    provider = BybitMarketDataProvider(market_type="linear")
+    start = datetime(2026, 1, 5, tzinfo=UTC)
+    with pytest.raises(ValueError, match="daily timeframes"):
+        provider.fetch_ohlcv_range("BTCUSDT", "1w", start, start + timedelta(days=7))
