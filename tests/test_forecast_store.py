@@ -100,3 +100,14 @@ def test_naive_as_of_is_rejected(tmp_path):
     store = ForecastStore(tmp_path / "ledger.sqlite3")
     with pytest.raises(ValueError, match="timezone-aware"):
         store.load_records(as_of=datetime(2026, 1, 2))
+
+
+def test_reference_candle_timestamp_round_trips_as_utc(tmp_path):
+    store = ForecastStore(tmp_path / "ledger.sqlite3")
+    forecast = replace(
+        make_forecast(),
+        reference_candle_at=datetime(2026, 1, 1, 3, 30, tzinfo=UTC),
+    )
+    store.save_forecast(forecast)
+    forecasts, _ = store.load_records()
+    assert forecasts[0].reference_candle_at == forecast.reference_candle_at
