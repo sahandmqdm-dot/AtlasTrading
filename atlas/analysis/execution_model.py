@@ -45,9 +45,9 @@ class OrderBookSnapshot:
             raise ValueError("both bid and ask sides must be non-empty")
         if any(not isinstance(level, BookLevel) for level in (*self.bids, *self.asks)):
             raise TypeError("book sides must contain BookLevel instances")
-        if any(a.price >= b.price for a, b in zip(self.bids, self.bids[1:])):
+        if any(a.price <= b.price for a, b in zip(self.bids, self.bids[1:])):
             raise ValueError("bids must be strictly descending")
-        if any(a.price <= b.price for a, b in zip(self.asks, self.asks[1:])):
+        if any(a.price >= b.price for a, b in zip(self.asks, self.asks[1:])):
             raise ValueError("asks must be strictly ascending")
         if self.bids[0].price >= self.asks[0].price:
             raise ValueError("crossed or locked order book is invalid")
