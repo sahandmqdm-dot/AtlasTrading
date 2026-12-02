@@ -8,8 +8,18 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from atlas.analysis.forecast_evaluator import _timeframe_interval
 from atlas.market_data.base import MarketDataProvider, OHLCV
+
+
+def _timeframe_interval(timeframe: str):
+    if not isinstance(timeframe, str) or len(timeframe) < 2 or not timeframe[:-1].isdigit():
+        raise ValueError("unsupported timeframe")
+    count = int(timeframe[:-1])
+    seconds = {"m": 60, "h": 3600, "d": 86400, "w": 604800}.get(timeframe[-1].lower())
+    if count <= 0 or seconds is None:
+        raise ValueError("unsupported timeframe")
+    from datetime import timedelta
+    return timedelta(seconds=count * seconds)
 
 
 class HistoricalRangeUnavailable(RuntimeError):
@@ -70,6 +80,14 @@ class ProviderHistoryFetcher:
         bars = self._provider.fetch_ohlcv(symbol, timeframe, limit=requested)
         selected: list[OHLCV] = []
         for bar in bars:
+            if (
+                bar.symbol != symbol
+                or bar.timeframe != timeframe
+                or bar.source != self._provider.name
+            ):
+                raise HistoricalRangeUnavailable(
+                    "provider returned a candle for a different symbol, timeframe, or source"
+                )
             if bar.timestamp.tzinfo is None or bar.timestamp.utcoffset() is None:
                 raise HistoricalRangeUnavailable("provider returned a naive candle timestamp")
             stamp = bar.timestamp.astimezone(timezone.utc)
