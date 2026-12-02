@@ -65,10 +65,22 @@ def evaluate_forecast(
         return ForecastEvaluation(
             forecast.prediction_id, EvaluationStatus.INVALID, None, None, str(exc)
         )
+    anchor_at = forecast.reference_candle_at.astimezone(timezone.utc)
+    target_open_at = anchor_at + interval * forecast.horizon_bars
+    target_close_at = target_open_at + interval
     if not candles:
+        status = (
+            EvaluationStatus.INVALID
+            if as_of.astimezone(timezone.utc) >= target_close_at
+            else EvaluationStatus.PENDING
+        )
+        reason = (
+            "historical candles are unavailable after the declared horizon elapsed"
+            if status == EvaluationStatus.INVALID
+            else "target horizon candles have not arrived yet"
+        )
         return ForecastEvaluation(
-            forecast.prediction_id, EvaluationStatus.PENDING, None, None,
-            "no candles supplied",
+            forecast.prediction_id, status, None, target_close_at, reason,
         )
 
     normalized: list[tuple[datetime, OHLCV]] = []
@@ -97,7 +109,6 @@ def evaluate_forecast(
             "candles must be strictly increasing with no duplicates",
         )
 
-    anchor_at = forecast.reference_candle_at.astimezone(timezone.utc)
     anchor_index = next((i for i, stamp in enumerate(stamps) if stamp == anchor_at), None)
     if anchor_index is None:
         return ForecastEvaluation(
@@ -119,8 +130,6 @@ def evaluate_forecast(
             "forecast was created before reference candle close",
         )
 
-    target_open_at = anchor_at + interval * forecast.horizon_bars
-    target_close_at = target_open_at + interval
     if created_at >= target_close_at:
         return ForecastEvaluation(
             forecast.prediction_id, EvaluationStatus.INVALID, None, target_close_at,
