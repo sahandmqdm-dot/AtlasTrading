@@ -59,7 +59,7 @@ class ProviderHistoryFetcher:
 
         interval = _timeframe_interval(timeframe)
         span = int((end_utc - start_utc) / interval) + 1
-        requested = max(self._warmup_candles, span + 1)
+        requested = max(self._warmup_candles, span)
         if requested > self._max_candles:
             raise HistoricalRangeUnavailable(
                 f"requested range needs {requested} bars; adapter limit is {self._max_candles}"
@@ -77,7 +77,7 @@ class ProviderHistoryFetcher:
                 selected.append(bar)
         selected.sort(key=lambda item: item.timestamp.astimezone(timezone.utc))
 
-        expected_count = span + 1
+        expected_count = span
         if len(selected) != expected_count:
             raise HistoricalRangeUnavailable(
                 f"requested {expected_count} exact bars but provider window contained "
