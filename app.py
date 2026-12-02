@@ -488,12 +488,12 @@ with execution_right:
 
 stop_col, reset_col = st.columns([1, 1])
 with stop_col:
-    if st.button("EMERGENCY STOP", type="primary", use_container_width=True):
+    if st.button("EMERGENCY STOP", type="primary", use_container_width=True, disabled=execution_status.kill_switch_latched):
         control_store.emergency_stop(actor="local-dashboard", reason="Dashboard emergency stop")
         st.rerun()
 with reset_col:
     reset_phrase = st.text_input("Reset phrase", type="password", key="atlas_kill_reset_phrase")
-    if st.button("Reset to PAPER", use_container_width=True):
+    if st.button("Reset to PAPER", use_container_width=True, disabled=not execution_status.kill_switch_latched):
         try:
             control_store.reset_kill_switch(
                 actor="local-dashboard", confirmation=reset_phrase
