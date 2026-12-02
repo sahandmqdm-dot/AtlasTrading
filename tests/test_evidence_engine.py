@@ -14,3 +14,20 @@ def test_conflicting_evidence_holds():
     rows=[Evidence("bull",1,1,1,"a"),Evidence("bear",-1,1,1,"b")]
     out=aggregate_evidence(rows,current_regime="any")
     assert out.direction=="HOLD" and not out.accepted
+
+def test_regime_incompatible_evidence_is_excluded():
+    rows = [
+        Evidence("trend", 1, 1.0, 1.0, "price", regime="trend_up"),
+        Evidence("mean_reversion", -1, 1.0, 1.0, "oscillator", regime="low_activity"),
+        Evidence("flow", 1, 1.0, 1.0, "flow", regime="any"),
+    ]
+    out = aggregate_evidence(rows, current_regime="trend_up", min_confidence=0.2)
+    assert out.direction == "LONG"
+    assert out.effective_evidence_count == 2
+
+
+def test_invalid_source_group_is_not_counted_as_independent_evidence():
+    rows = [Evidence("bad_group", 1, 1.0, 1.0, "")]
+    out = aggregate_evidence(rows, current_regime="any", min_confidence=0.0)
+    assert out.direction == "HOLD"
+    assert out.effective_evidence_count == 0
