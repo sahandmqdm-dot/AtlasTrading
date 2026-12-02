@@ -10,6 +10,7 @@ from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 from atlas.market_data.bybit import BybitMarketDataError, BybitMarketDataProvider
 from atlas.market_data.okx import OKXMarketDataError, OKXMarketDataProvider
 from atlas.safety import live_execution_check
+from atlas.execution_control import ExecutionMode, LiveExecutionController
 from atlas.ui.neural_map import render_neural_map
 
 st.set_page_config(
@@ -342,6 +343,35 @@ if scan is not None:
         "snapshots. Wallet balances and account equity are not requested or passed to any agent. "
         "Paper sizing will use a separate virtual ledger; it cannot change the market-direction votes."
     )
+
+
+st.markdown(
+    '<div class="panel-title">11 / Live execution interlock</div>',
+    unsafe_allow_html=True,
+)
+execution_controller = LiveExecutionController()
+execution_status = execution_controller.status()
+execution_left, execution_right = st.columns([1.2, 1])
+with execution_left:
+    st.toggle(
+        "Enable live order routing",
+        value=execution_status.mode is ExecutionMode.LIVE_ARMED,
+        disabled=True,
+        help="Locked in this release: no authenticated broker adapter or production release is available.",
+        key="atlas_live_order_routing_locked",
+    )
+    st.caption(
+        "The control plane supports explicit arming and per-order authorization, "
+        "but production order routing remains disabled."
+    )
+with execution_right:
+    st.metric("Execution mode", execution_status.mode.value)
+    st.metric("Live release capability", "DISABLED")
+st.warning(
+    "LIVE TRADING LOCKED — DRY_RUN is enabled, the production release gate is disabled, "
+    "and no exchange order adapter is connected. Public market-data connectivity does not "
+    "grant account access or trading capability."
+)
 
 latest_scan = st.session_state.get("atlas_last_scan")
 st.markdown(render_neural_map(latest_scan), unsafe_allow_html=True)
