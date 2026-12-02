@@ -22,8 +22,8 @@ class FakeProvider(MarketDataProvider):
         return self.bars[-limit:]
 
 
-def _bars(count=10):
-    start = datetime(2026, 1, 1, tzinfo=UTC)
+def _bars(count=3):
+    start = datetime(2026, 1, 1, 0, 30, tzinfo=UTC)
     return [
         OHLCV(
             timestamp=start + timedelta(minutes=15 * i),
