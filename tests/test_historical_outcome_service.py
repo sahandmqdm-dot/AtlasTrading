@@ -90,3 +90,46 @@ def test_service_propagates_provider_failures_without_fabricating_missing_bars(t
         raise AssertionError("provider failure must propagate")
     _, outcomes = store.load_records()
     assert outcomes == ()
+
+
+def test_from_provider_uses_native_range_fetcher_end_to_end(tmp_path):
+    from atlas.market_data.base import MarketDataProvider, ProviderCapabilities
+
+    class NativeRangeProvider(MarketDataProvider):
+        name = "okx"
+
+        def __init__(self):
+            self.range_calls = []
+            self.recent_calls = []
+
+        def capabilities(self):
+            return ProviderCapabilities(futures_ohlcv=True)
+
+        def fetch_ohlcv(self, symbol, timeframe, limit=200):
+            self.recent_calls.append((symbol, timeframe, limit))
+            raise AssertionError("native historical range should be preferred")
+
+        def fetch_ohlcv_range(self, symbol, timeframe, start, end):
+            self.range_calls.append((symbol, timeframe, start, end))
+            return _bars()
+
+    store = ForecastStore(tmp_path / "ledger.sqlite3")
+    forecast = _forecast()
+    store.save_forecast(forecast)
+    provider = NativeRangeProvider()
+    service = HistoricalOutcomeService.from_provider(provider=provider, store=store)
+
+    result = service.evaluate(
+        forecast, as_of=datetime(2026, 1, 1, 0, 45, tzinfo=UTC)
+    )
+
+    assert result.evaluation.status == EvaluationStatus.READY
+    assert result.outcome_persisted is True
+    assert len(provider.range_calls) == 1
+    assert provider.recent_calls == []
+    assert provider.range_calls[0] == (
+        forecast.symbol,
+        forecast.timeframe,
+        forecast.reference_candle_at,
+        datetime(2026, 1, 1, 0, 30, tzinfo=UTC),
+    )
