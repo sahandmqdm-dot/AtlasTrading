@@ -76,3 +76,17 @@ def test_fetcher_requires_timezone_aware_bounds():
             start=datetime(2026, 1, 1),
             end=datetime(2026, 1, 1, 0, 15, tzinfo=UTC),
         )
+
+
+def test_fetcher_rejects_mixed_instrument_or_provider_identity():
+    bars = _bars()
+    from dataclasses import replace
+    bars[0] = replace(bars[0], source="another-provider")
+    provider = FakeProvider(bars)
+    fetch = ProviderHistoryFetcher(provider, max_candles=20, warmup_candles=2)
+    with pytest.raises(HistoricalRangeUnavailable, match="different symbol"):
+        fetch(
+            symbol="BTC-USDT-SWAP", timeframe="15m",
+            start=datetime(2026, 1, 1, 0, 30, tzinfo=UTC),
+            end=datetime(2026, 1, 1, 1, 0, tzinfo=UTC),
+        )
