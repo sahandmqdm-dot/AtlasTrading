@@ -9,6 +9,7 @@ from statistics import fmean
 
 from atlas.analysis.data_integrity import validate_candles
 from atlas.analysis.evidence import Evidence, EvidenceSummary, aggregate_evidence
+from atlas.analysis.regime import classify_regime
 from atlas.agents.base import AgentResult, SignalSide
 from atlas.agents.orchestrator import decide
 from atlas.agents.specialists import build_default_agents
@@ -110,8 +111,10 @@ def _build_context(candles: list[OHLCV]) -> dict[str, float | str | bool]:
     }
 
 
-def _build_evidence(results: tuple[AgentResult, ...]) -> list[Evidence]:
-    """Collapse correlated OHLCV agents; keep genuinely different metric families separate."""
+def _build_evidence(
+    results: tuple[AgentResult, ...], *, current_regime: str
+) -> list[Evidence]:
+    """Collapse correlated OHLCV agents and exclude regime-incompatible evidence."""
     source_groups = {
         "market_regime": "ohlcv_price",
         "trend_analysis": "ohlcv_price",
@@ -126,17 +129,30 @@ def _build_evidence(results: tuple[AgentResult, ...]) -> list[Evidence]:
         "liquidation_analysis": "liquidations",
         "sentiment": "sentiment",
     }
+    regime_affinity = {
+        "market_regime": {"trend_up", "trend_down"},
+        "trend_analysis": {"trend_up", "trend_down"},
+        "technical_analysis": {"range_or_transition", "low_activity"},
+        "support_resistance": {"range_or_transition", "low_activity"},
+        "volume_analysis": {"trend_up", "trend_down", "high_volatility"},
+    }
     evidence = []
     for result in results:
         group = source_groups.get(result.agent)
         if group is None or not result.eligible or result.side == SignalSide.HOLD:
             continue
+        allowed_regimes = regime_affinity.get(result.agent)
+        evidence_regime = "any"
+        if allowed_regimes:
+            evidence_regime = current_regime if current_regime in allowed_regimes else "incompatible"
         evidence.append(Evidence(
             name=result.agent,
             direction=1 if result.side == SignalSide.LONG else -1,
             strength=result.score,
+            # Provisional heuristic until per-feed provenance and calibration exist.
             quality=0.70,
             source_group=group,
+            regime=evidence_regime,
         ))
     return evidence
 
@@ -189,10 +205,20 @@ def analyze_candles(
         is_supported=source == "okx" and latest.symbol.endswith("-USDT-SWAP"),
         source_is_mock=source.lower().startswith("mock"),
     )
+    regime = classify_regime(
+        ema_fast=float(context["ema_fast"]),
+        ema_slow=float(context["ema_slow"]),
+        atr_pct=float(context["atr_pct"]),
+        trend_strength=float(context["trend_strength"]),
+        volume_ratio=float(context["volume_ratio"]),
+    )
+    context["regime_label"] = regime.label
+    context["regime_confidence"] = regime.confidence
+
     results = tuple(agent.analyze(context) for agent in build_default_agents())
     evidence = aggregate_evidence(
-        _build_evidence(results),
-        current_regime=str(context["regime"]),
+        _build_evidence(results, current_regime=regime.label),
+        current_regime=regime.label,
     )
 
     gates = list(results)
