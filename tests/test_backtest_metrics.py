@@ -16,7 +16,7 @@ def test_compounded_equity_and_drawdown_are_calculated_from_net_returns():
     assert result.total_return_pct == pytest.approx(-3.2)
     assert result.max_drawdown_pct == pytest.approx(20)
     assert result.win_rate == pytest.approx(2 / 3)
-    assert result.profit_factor == pytest.approx(1.0)
+    assert result.profit_factor == pytest.approx(188 / 220)
 
 
 def test_sharpe_and_sortino_use_period_annualization():
