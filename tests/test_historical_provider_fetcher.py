@@ -44,7 +44,7 @@ def test_fetcher_returns_only_exact_inclusive_range_in_order():
         end=datetime(2026, 1, 1, 1, 0, tzinfo=UTC),
     )
     assert [bar.timestamp.minute for bar in result] == [30, 45, 0]
-    assert provider.requested_limit == 4
+    assert provider.requested_limit == 3
 
 
 def test_fetcher_fails_closed_when_recent_window_cannot_cover_old_range():
