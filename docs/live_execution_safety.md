@@ -77,3 +77,9 @@ For OKX, demo trading requires its simulated-trading request header and demo-spe
 - Security review and explicit operator approval before any production release.
 
 Until all release gates are implemented and tested, the live switch must remain visibly locked and no live order may be sent.
+
+## Dashboard mode switch
+
+The Streamlit dashboard has a default-OFF `درخواست فعال‌سازی معاملات واقعی` switch. It records an operator request in the current Streamlit session and asks the controller to arm. In this release the request is rejected by the immutable `DRY_RUN=True` and `live_release_enabled=False` guards; the displayed active mode therefore remains `PAPER`. The switch is not a production enablement control and does not create an exchange connection.
+
+The dashboard also exposes an emergency-stop latch and a separately confirmed reset. The current controller instance is stored in Streamlit session state, so it is only session-scoped; it is not durable across process restarts, sessions, or multiple workers. Production deployment must move execution state and the kill-switch latch into a shared authenticated backend with durable storage.
