@@ -6,7 +6,7 @@ exchange clients, API responses, and execution orders are deliberately excluded.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -16,6 +16,12 @@ from atlas.analysis.forecast_ledger import (
     ForecastRecord,
     OutcomeLabel,
 )
+
+
+def _utc_iso(value: datetime) -> str:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("datetime must be timezone-aware")
+    return value.astimezone(UTC).isoformat()
 
 
 class ForecastStore:
@@ -79,7 +85,7 @@ class ForecastStore:
         return (
             item.prediction_id, item.symbol, item.timeframe, item.source, item.agent,
             item.direction.value, float(item.strength), item.regime,
-            item.created_at.isoformat(), item.horizon_bars, str(item.reference_price),
+            _utc_iso(item.created_at), item.horizon_bars, str(item.reference_price),
             item.strategy_version,
         )
 
@@ -112,7 +118,7 @@ class ForecastStore:
     def save_outcome(self, outcome: ForecastOutcome) -> bool:
         """Insert an outcome once; exact retries are idempotent, mutations are rejected."""
         values = (
-            outcome.prediction_id, outcome.evaluated_at.isoformat(), str(outcome.exit_price),
+            outcome.prediction_id, _utc_iso(outcome.evaluated_at), str(outcome.exit_price),
             str(outcome.market_return_pct), str(outcome.directional_return_pct),
             outcome.label.value,
         )
@@ -164,7 +170,7 @@ class ForecastStore:
             parameters: tuple[str, ...] = ()
             if as_of is not None:
                 query += " WHERE evaluated_at <= ?"
-                parameters = (as_of.isoformat(),)
+                parameters = (_utc_iso(as_of),)
             outcome_rows = connection.execute(
                 query + " ORDER BY evaluated_at, prediction_id", parameters
             ).fetchall()
