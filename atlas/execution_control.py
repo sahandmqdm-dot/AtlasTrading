@@ -78,7 +78,7 @@ class OrderIntent:
 
     def __post_init__(self) -> None:
         if not isinstance(self.symbol, str) or not re.fullmatch(
-            r"[A-Z0-9]{2,30}", self.symbol
+            r"[A-Z0-9][A-Z0-9_-]{1,39}", self.symbol
         ):
             raise ValueError("symbol must be uppercase canonical alphanumeric")
         if self.side not in {"BUY", "SELL"}:
@@ -300,6 +300,8 @@ class LiveExecutionController:
             notional = intent.quantity * (
                 intent.limit_price if intent.limit_price is not None else reference_price
             )
+            if not notional.is_finite() or notional <= 0:
+                raise ExecutionBlocked("computed order notional is invalid")
             if notional > max_order_notional:
                 raise ExecutionBlocked("order notional exceeds configured maximum")
             now = self._now()
