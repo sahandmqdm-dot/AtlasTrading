@@ -103,3 +103,12 @@ def test_evaluator_does_not_evaluate_forecast_created_before_anchor_close():
         _candles(), as_of=datetime(2026, 1, 1, 1, tzinfo=UTC),
     )
     assert result.status == EvaluationStatus.INVALID
+
+
+def test_evaluator_marks_elapsed_but_unavailable_history_as_invalid():
+    result = evaluate_forecast(
+        _forecast(), _candles(missing=(1, 2)),
+        as_of=datetime(2026, 1, 1, 1, tzinfo=UTC),
+    )
+    assert result.status == EvaluationStatus.INVALID
+    assert "missing expected candle" in result.reason
