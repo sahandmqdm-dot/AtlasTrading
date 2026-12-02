@@ -22,6 +22,8 @@ from atlas.analysis.forecast_ledger import (
 @dataclass(frozen=True, slots=True)
 class AgentPerformance:
     agent: str
+    symbol: str
+    source: str
     regime: str
     timeframe: str
     sample_count: int
@@ -84,16 +86,16 @@ def evaluate_agent_performance(
             raise ValueError("outcome cannot precede forecast creation")
         outcome_by_id[outcome.prediction_id] = outcome
 
-    grouped: dict[tuple[str, str, str], list[tuple[ForecastOutcome, ForecastRecord]]] = {}
+    grouped: dict[tuple[str, str, str, str, str], list[tuple[ForecastOutcome, ForecastRecord]]] = {}
     for prediction_id, outcome in outcome_by_id.items():
         if outcome.evaluated_at > as_of:
             continue
         forecast = forecast_by_id[prediction_id]
-        key = (forecast.agent, forecast.regime, forecast.timeframe)
+        key = (forecast.agent, forecast.symbol, forecast.source, forecast.regime, forecast.timeframe)
         grouped.setdefault(key, []).append((outcome, forecast))
 
     reports: list[AgentPerformance] = []
-    for (agent, regime, timeframe), rows in sorted(grouped.items()):
+    for (agent, symbol, source, regime, timeframe), rows in sorted(grouped.items()):
         returns = [float(outcome.directional_return_pct) for outcome, _ in rows]
         decisive = [
             outcome for outcome, _ in rows
@@ -113,6 +115,8 @@ def evaluate_agent_performance(
         reports.append(
             AgentPerformance(
                 agent=agent,
+                symbol=symbol,
+                source=source,
                 regime=regime,
                 timeframe=timeframe,
                 sample_count=count,
