@@ -31,3 +31,20 @@ def test_invalid_source_group_is_not_counted_as_independent_evidence():
     out = aggregate_evidence(rows, current_regime="any", min_confidence=0.0)
     assert out.direction == "HOLD"
     assert out.effective_evidence_count == 0
+
+def test_boolean_direction_and_nonfinite_quality_are_rejected():
+    rows = [
+        Evidence("boolean_direction", True, 1.0, 1.0, "source_a"),
+        Evidence("nan_quality", 1, 1.0, float("nan"), "source_b"),
+    ]
+    out = aggregate_evidence(rows, current_regime="any", min_confidence=0.0)
+    assert out.direction == "HOLD"
+    assert out.effective_evidence_count == 0
+    assert len(out.reasons) >= 2
+
+
+def test_invalid_confidence_threshold_is_rejected():
+    import pytest
+
+    with pytest.raises(ValueError, match="min_confidence"):
+        aggregate_evidence([], current_regime="any", min_confidence=1.5)
