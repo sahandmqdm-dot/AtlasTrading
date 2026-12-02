@@ -6,9 +6,11 @@ exchange clients, API responses, and execution orders are deliberately excluded.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Iterator
 
 from atlas.analysis.forecast_ledger import (
     ForecastDirection,
@@ -32,23 +34,27 @@ class ForecastStore:
             raise ValueError("timeout_seconds must be positive")
         self.database_path = str(database_path)
         self.timeout_seconds = timeout_seconds
-        if self.database_path != ":memory:":
-            Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        if self.database_path == ":memory:":
+            raise ValueError("use a file-backed SQLite database for persistent connections")
+        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
         self.initialize()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(
             self.database_path, timeout=self.timeout_seconds, isolation_level=None
         )
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 5000")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute(f"PRAGMA busy_timeout = {int(self.timeout_seconds * 1000)}")
+            yield connection
+        finally:
+            connection.close()
 
     def initialize(self) -> None:
         with self._connect() as connection:
-            if self.database_path != ":memory:":
-                connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS forecasts (
