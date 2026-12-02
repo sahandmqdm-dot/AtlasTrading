@@ -10,7 +10,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
+from atlas.market_data.base import (
+    FundingRateRecord,
+    OHLCV,
+    MarketDataProvider,
+    ProviderCapabilities,
+)
 
 _INTERVALS = {
     "1m": "1m",
@@ -177,6 +182,102 @@ class OKXMarketDataProvider(MarketDataProvider):
             return metrics
         except (KeyError, ValueError, TypeError, InvalidOperation, ZeroDivisionError) as exc:
             raise OKXMarketDataError(f"Invalid OKX derivatives data: {exc}") from exc
+
+
+    def fetch_funding_history(
+        self,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+        *,
+        max_pages: int = 100,
+    ) -> list[FundingRateRecord]:
+        """Fetch realized funding settlements in an inclusive UTC time range.
+
+        OKX's `after` cursor requests records older than the supplied
+        fundingTime. The first cursor is end + 1 ms; subsequent cursors use
+        the oldest timestamp from the preceding page. Mark prices are not
+        included because they must be joined from a separate historical feed.
+        """
+        instrument_id = self._instrument_id(symbol)
+        if (
+            start.tzinfo is None or start.utcoffset() is None
+            or end.tzinfo is None or end.utcoffset() is None
+        ):
+            raise ValueError("start and end must be timezone-aware")
+        start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+        if end_utc < start_utc:
+            raise ValueError("end must not precede start")
+        if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+            raise ValueError("max_pages must be a positive integer")
+
+        start_ms = int(start_utc.timestamp() * 1000)
+        end_ms = int(end_utc.timestamp() * 1000)
+        cursor = end_ms + 1
+        records: dict[int, FundingRateRecord] = {}
+        reached_start = False
+
+        for page_number in range(max_pages):
+            payload = self._get_json(
+                "/api/v5/public/funding-rate-history",
+                {"instId": instrument_id, "after": str(cursor), "limit": "400"},
+            )
+            rows = payload.get("data")
+            if not isinstance(rows, list):
+                raise OKXMarketDataError("OKX funding history response is missing data")
+            if not rows:
+                reached_start = True
+                break
+
+            page_timestamps: list[int] = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise OKXMarketDataError("Malformed OKX funding history row")
+                try:
+                    if row.get("instId") != instrument_id:
+                        raise ValueError("funding instrument mismatch")
+                    stamp = int(row["fundingTime"])
+                    # Historical records represent completed settlements. Prefer
+                    # realizedRate; never substitute a prospective fundingRate.
+                    rate_text = row.get("realizedRate")
+                    if rate_text in (None, ""):
+                        raise ValueError("settled realizedRate is missing")
+                    rate = Decimal(str(rate_text))
+                    if not rate.is_finite():
+                        raise ValueError("funding rate is not finite")
+                    page_timestamps.append(stamp)
+                    if start_ms <= stamp <= end_ms:
+                        record = FundingRateRecord(
+                            timestamp=datetime.fromtimestamp(stamp / 1000, tz=UTC),
+                            rate=rate,
+                            symbol=instrument_id,
+                            source=self.name,
+                        )
+                        if stamp in records and records[stamp] != record:
+                            raise ValueError("conflicting duplicate funding settlement")
+                        records[stamp] = record
+                except (KeyError, ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+                    raise OKXMarketDataError(f"Invalid OKX funding history data: {exc}") from exc
+
+            if not page_timestamps:
+                reached_start = True
+                break
+            oldest = min(page_timestamps)
+            if oldest <= start_ms:
+                reached_start = True
+                break
+            if oldest >= cursor:
+                raise OKXMarketDataError("OKX funding pagination cursor did not move backward")
+            cursor = oldest
+
+            if page_number == max_pages - 1:
+                raise OKXMarketDataError(
+                    "OKX funding history exceeded max_pages before reaching requested start"
+                )
+
+        if not reached_start and records:
+            raise OKXMarketDataError("OKX funding history range may be incomplete")
+        return [records[key] for key in sorted(records)]
 
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
         instrument_id = self._instrument_id(symbol)
