@@ -171,8 +171,8 @@ class BybitMarketDataProvider(MarketDataProvider):
         normalized_symbol = symbol.strip().upper().replace("/", "")
         if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized_symbol):
             raise ValueError("symbol must contain 5-30 alphanumeric characters")
-        if timeframe not in _INTERVALS or timeframe == "1M":
-            raise ValueError("range pagination requires a fixed-duration timeframe")
+        if timeframe not in _INTERVALS or timeframe in {"1M", "1w"}:
+            raise ValueError("range pagination supports fixed intraday and daily timeframes only")
         if start.tzinfo is None or start.utcoffset() is None or end.tzinfo is None or end.utcoffset() is None:
             raise ValueError("start and end must be timezone-aware")
         if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
