@@ -40,6 +40,7 @@ class ForecastRecord:
     horizon_bars: int
     reference_price: Decimal
     strategy_version: str
+    reference_candle_at: datetime | None = None
 
     def __post_init__(self) -> None:
         for name in (
@@ -57,6 +58,10 @@ class ForecastRecord:
             raise ValueError("strength must be between 0 and 1")
         if self.created_at.tzinfo is None or self.created_at.utcoffset() is None:
             raise ValueError("created_at must be timezone-aware")
+        if self.reference_candle_at is not None and (
+            self.reference_candle_at.tzinfo is None or self.reference_candle_at.utcoffset() is None
+        ):
+            raise ValueError("reference_candle_at must be timezone-aware when provided")
         if isinstance(self.horizon_bars, bool) or not isinstance(self.horizon_bars, int):
             raise TypeError("horizon_bars must be an integer")
         if self.horizon_bars <= 0:
