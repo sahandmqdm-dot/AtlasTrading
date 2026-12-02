@@ -19,7 +19,8 @@ from atlas.analysis.forecast_evaluator import (
 from atlas.analysis.forecast_ledger import ForecastRecord
 from atlas.analysis.performance import AgentPerformance, evaluate_agent_performance
 from atlas.analysis.forecast_store import ForecastStore
-from atlas.market_data.base import OHLCV
+from atlas.market_data.base import MarketDataProvider, OHLCV
+from atlas.market_data.historical import ProviderHistoryFetcher
 
 
 class HistoricalOHLCVFetcher(Protocol):
@@ -52,6 +53,23 @@ class HistoricalOutcomeService:
     ) -> None:
         self._fetch_history = fetch_history
         self._store = store
+
+    @classmethod
+    def from_provider(
+        cls,
+        *,
+        provider: MarketDataProvider,
+        store: ForecastStore,
+        max_candles: int = 1000,
+        warmup_candles: int = 200,
+    ) -> "HistoricalOutcomeService":
+        """Build the service around an existing read-only market-data provider."""
+        fetcher = ProviderHistoryFetcher(
+            provider,
+            max_candles=max_candles,
+            warmup_candles=warmup_candles,
+        )
+        return cls(fetch_history=fetcher, store=store)
 
     def evaluate(
         self,
