@@ -1,8 +1,8 @@
-"""Bounded historical-range adapter for existing read-only market providers.
+"""Exact historical-range adapter for read-only market-data providers.
 
-Current provider contracts expose recent OHLCV windows, not arbitrary start/end
-pagination. This adapter makes that limitation explicit: it filters exact UTC
-candle-open timestamps and never fabricates or substitutes bars.
+Exchange adapters may expose native start/end pagination. Providers without
+that capability fall back to a bounded recent OHLCV window; missing history is
+never fabricated or replaced with a nearest candle.
 """
 from __future__ import annotations
 
