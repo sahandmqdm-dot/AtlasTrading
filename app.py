@@ -10,7 +10,12 @@ from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 from atlas.market_data.bybit import BybitMarketDataError, BybitMarketDataProvider
 from atlas.market_data.okx import OKXMarketDataError, OKXMarketDataProvider
 from atlas.safety import live_execution_check
-from atlas.execution_control import ExecutionMode, LiveExecutionController
+from atlas.execution_control import (
+    ExecutionBlocked,
+    ExecutionMode,
+    LiveExecutionController,
+    LiveReadiness,
+)
 from atlas.ui.neural_map import render_neural_map
 
 st.set_page_config(
@@ -69,6 +74,109 @@ st.markdown(
 """,
     unsafe_allow_html=True,
 )
+
+# The controller is session-scoped for this single-process Streamlit UI.
+# Production deployment must move this state to an authenticated shared backend.
+if "atlas_execution_controller" not in st.session_state:
+    st.session_state["atlas_execution_controller"] = LiveExecutionController(
+        dry_run=settings.dry_run,
+        live_release_enabled=settings.live_trading_enabled,
+    )
+if "atlas_live_mode_request" not in st.session_state:
+    st.session_state["atlas_live_mode_request"] = False
+if "atlas_live_mode_applied" not in st.session_state:
+    st.session_state["atlas_live_mode_applied"] = False
+if "atlas_live_mode_blocker" not in st.session_state:
+    st.session_state["atlas_live_mode_blocker"] = (
+        "Live order routing is not released in this build."
+    )
+
+execution_controller = st.session_state["atlas_execution_controller"]
+live_requested = st.toggle(
+    "درخواست فعال‌سازی معاملات واقعی",
+    key="atlas_live_mode_request",
+    help="روشن‌کردن این گزینه فقط درخواست را ثبت می‌کند؛ فعال‌سازی واقعی تا تکمیل اتصال امن صرافی مسدود است.",
+)
+if live_requested != st.session_state["atlas_live_mode_applied"]:
+    if live_requested:
+        not_ready = LiveReadiness(
+            operator_authenticated=False,
+            exchange_connected=False,
+            account_readable=False,
+            trade_permission=False,
+            withdrawals_disabled=False,
+            ip_allowlisted=False,
+            account_eligible=False,
+            risk_engine_healthy=False,
+            market_data_fresh=False,
+            clock_synchronized=False,
+        )
+        try:
+            execution_controller.arm_live(
+                not_ready,
+                confirmation=execution_controller.ARM_PHRASE,
+            )
+            st.session_state["atlas_live_mode_blocker"] = ""
+        except (ExecutionBlocked, TypeError) as exc:
+            st.session_state["atlas_live_mode_blocker"] = str(exc)
+    else:
+        execution_controller.disarm()
+        st.session_state["atlas_live_mode_blocker"] = (
+            "Live mode request withdrawn. Paper mode remains the active mode."
+        )
+    st.session_state["atlas_live_mode_applied"] = live_requested
+
+st.markdown(
+    '<div class="panel-title">11 / EXECUTION MODE CONTROL</div>',
+    unsafe_allow_html=True,
+)
+mode_status = execution_controller.status()
+mode_cols = st.columns([1, 1, 1.4, 1.4])
+mode_cols[0].metric("ACTIVE MODE", mode_status.mode.value)
+mode_cols[1].metric("DRY RUN", "ON" if mode_status.dry_run else "OFF")
+mode_cols[2].metric("LIVE RELEASE", "LOCKED" if not mode_status.live_release_enabled else "AVAILABLE")
+mode_cols[3].metric("KILL SWITCH", "LATCHED" if mode_status.kill_switch_latched else "READY")
+if mode_status.mode is ExecutionMode.PAPER:
+    st.success("PAPER MODE ACTIVE — هیچ سفارش واقعی ارسال نمی‌شود.")
+elif mode_status.mode is ExecutionMode.HALTED:
+    st.error("EMERGENCY STOP — تمام مجوزهای معلق باطل شده‌اند.")
+else:
+    st.warning("LIVE MODE IS NOT ENABLED.")
+if live_requested and st.session_state["atlas_live_mode_blocker"]:
+    st.warning(
+        "درخواست حالت واقعی ثبت شد، اما موتور اجرا آن را رد کرد: "
+        + st.session_state["atlas_live_mode_blocker"]
+    )
+st.caption(
+    "Default: OFF / PAPER. خاموش‌کردن کلید درخواست حالت زنده را لغو می‌کند؛ "
+    "توقف اضطراری مستقل است و برای بازنشانی به تأیید جداگانه نیاز دارد."
+)
+kill_col, reset_col = st.columns([1, 2])
+with kill_col:
+    if st.button("EMERGENCY STOP", type="secondary", use_container_width=True):
+        execution_controller.emergency_stop("Dashboard emergency stop")
+        st.session_state["atlas_live_mode_request"] = False
+        st.session_state["atlas_live_mode_applied"] = False
+        st.rerun()
+with reset_col:
+    reset_phrase = st.text_input(
+        "برای بازنشانی توقف اضطراری بنویسید: RESET EMERGENCY STOP",
+        type="password",
+        key="atlas_kill_reset_phrase",
+    )
+    if st.button(
+        "Reset kill switch",
+        disabled=not mode_status.kill_switch_latched,
+    ):
+        try:
+            execution_controller.reset_kill_switch(confirmation=reset_phrase)
+            st.session_state["atlas_live_mode_blocker"] = (
+                "Emergency stop reset. Controller returned to disarmed/paper state."
+            )
+            st.session_state["atlas_kill_reset_phrase"] = ""
+            st.rerun()
+        except ExecutionBlocked as exc:
+            st.error(str(exc))
 
 left, center, right = st.columns([1.03, 1.48, 1.03], gap="medium")
 
