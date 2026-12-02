@@ -167,7 +167,6 @@ class BybitMarketDataProvider(MarketDataProvider):
         self, symbol: str, timeframe: str, start: datetime, end: datetime, *, max_pages: int = 100
     ) -> list[OHLCV]:
         """Fetch an exact inclusive range using Bybit V5 backward pagination."""
-        from datetime import timedelta
         normalized_symbol = symbol.strip().upper().replace("/", "")
         if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized_symbol):
             raise ValueError("symbol must contain 5-30 alphanumeric characters")
