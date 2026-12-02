@@ -56,3 +56,18 @@ def test_strategy_requirements_gate_missing_derivatives_only_for_that_strategy()
     assert missing.missing == (DataRequirement.FUNDING_RATE,)
     ready = validate_requirements(req, {"funding_rate": Decimal("0.001"), "mark_price": Decimal("100")})
     assert ready.allowed
+
+
+def test_strategy_requirements_reject_invalid_configuration():
+    with pytest.raises(ValueError, match="strategy_id"):
+        StrategyRequirements("   ")
+    with pytest.raises(TypeError, match="frozensets"):
+        StrategyRequirements("invalid", required={DataRequirement.FUNDING_RATE})
+    with pytest.raises(TypeError, match="DataRequirement"):
+        StrategyRequirements("invalid", required=frozenset({"funding_rate"}))
+
+
+def test_strategy_requirements_reject_non_mapping_context():
+    req = StrategyRequirements("funding_strategy")
+    with pytest.raises(TypeError, match="mapping"):
+        validate_requirements(req, None)
