@@ -457,6 +457,11 @@ control_store = SQLiteExecutionStateStore(
     Path(__file__).resolve().parent / "runtime" / "atlas_execution.sqlite3"
 )
 execution_status = control_store.snapshot()
+# Streamlit retains widget values across reruns. Reconcile only when the durable
+# revision changes, before the widget is instantiated in this run.
+if st.session_state.get("atlas_control_revision") != execution_status.revision:
+    st.session_state["atlas_live_request_toggle"] = execution_status.live_requested
+    st.session_state["atlas_control_revision"] = execution_status.revision
 execution_left, execution_right = st.columns([1.2, 1])
 with execution_left:
     requested = st.toggle(
