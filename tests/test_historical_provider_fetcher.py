@@ -90,3 +90,24 @@ def test_fetcher_rejects_mixed_instrument_or_provider_identity():
             start=datetime(2026, 1, 1, 0, 30, tzinfo=UTC),
             end=datetime(2026, 1, 1, 1, 0, tzinfo=UTC),
         )
+
+
+class NativeRangeProvider(FakeProvider):
+    def __init__(self, bars):
+        super().__init__(bars)
+        self.range_request = None
+
+    def fetch_ohlcv_range(self, symbol, timeframe, start, end):
+        self.range_request = (symbol, timeframe, start, end)
+        return self.bars
+
+
+def test_fetcher_prefers_native_exact_range_pagination():
+    provider = NativeRangeProvider(_bars())
+    fetch = ProviderHistoryFetcher(provider, max_candles=20, warmup_candles=2)
+    start = datetime(2026, 1, 1, 0, 30, tzinfo=UTC)
+    end = datetime(2026, 1, 1, 1, 0, tzinfo=UTC)
+    result = fetch(symbol="BTC-USDT-SWAP", timeframe="15m", start=start, end=end)
+    assert len(result) == 3
+    assert provider.range_request == ("BTC-USDT-SWAP", "15m", start, end)
+    assert provider.requested_limit is None
