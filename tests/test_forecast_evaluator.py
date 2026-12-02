@@ -112,3 +112,12 @@ def test_evaluator_marks_elapsed_but_unavailable_history_as_invalid():
     )
     assert result.status == EvaluationStatus.INVALID
     assert "missing expected candle" in result.reason
+
+
+def test_evaluator_rejects_empty_history_after_horizon_elapsed():
+    result = evaluate_forecast(
+        _forecast(), [],
+        as_of=datetime(2026, 1, 1, 1, tzinfo=UTC),
+    )
+    assert result.status == EvaluationStatus.INVALID
+    assert "unavailable" in result.reason
