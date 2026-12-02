@@ -44,11 +44,18 @@ class FundingRateRecord:
     rate_kind: str = "realized"
 
     def __post_init__(self) -> None:
-        if self.timestamp.tzinfo is None or self.timestamp.utcoffset() is None:
+        if (
+            not isinstance(self.timestamp, datetime)
+            or self.timestamp.tzinfo is None
+            or self.timestamp.utcoffset() is None
+        ):
             raise ValueError("funding timestamp must be timezone-aware")
-        if not self.rate.is_finite():
-            raise ValueError("funding rate must be finite")
-        if not self.symbol.strip() or not self.source.strip():
+        if not isinstance(self.rate, Decimal) or not self.rate.is_finite():
+            raise ValueError("funding rate must be a finite Decimal")
+        if (
+            not isinstance(self.symbol, str) or not self.symbol.strip()
+            or not isinstance(self.source, str) or not self.source.strip()
+        ):
             raise ValueError("symbol and source are required")
         if self.rate_kind != "realized":
             raise ValueError("only realized settlement rates are accepted")
