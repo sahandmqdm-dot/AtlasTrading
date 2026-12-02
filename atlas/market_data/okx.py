@@ -233,7 +233,6 @@ class OKXMarketDataProvider(MarketDataProvider):
         self, symbol: str, timeframe: str, start: datetime, end: datetime, *, max_pages: int = 100
     ) -> list[OHLCV]:
         """Fetch confirmed historical candles using OKX's exclusive ``after`` cursor."""
-        from datetime import timedelta
         import time
         instrument_id = self._instrument_id(symbol)
         range_intervals = {
