@@ -6,6 +6,7 @@ exchange clients, API responses, and execution orders are deliberately excluded.
 from __future__ import annotations
 
 import sqlite3
+from math import isfinite
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -30,8 +31,8 @@ class ForecastStore:
     """Small SQLite repository with idempotent writes and strict foreign keys."""
 
     def __init__(self, database_path: str | Path, *, timeout_seconds: float = 5.0) -> None:
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or not isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be a finite positive number")
         self.database_path = str(database_path)
         self.timeout_seconds = timeout_seconds
         if self.database_path == ":memory:":
