@@ -227,3 +227,11 @@ def test_market_order_rejects_limit_price() -> None:
             client_order_id="market-1",
             limit_price=Decimal("60000"),
         )
+
+
+def test_paper_kill_switch_reset_returns_to_paper_not_live_disarmed() -> None:
+    controller = LiveExecutionController()
+    controller.emergency_stop("paper-mode emergency stop")
+    controller.reset_kill_switch(confirmation=controller.RESET_PHRASE)
+    assert controller.status().mode is ExecutionMode.PAPER
+    assert controller.status().dry_run is True
