@@ -111,3 +111,44 @@ def test_reference_candle_timestamp_round_trips_as_utc(tmp_path):
     store.save_forecast(forecast)
     forecasts, _ = store.load_records()
     assert forecasts[0].reference_candle_at == forecast.reference_candle_at
+
+
+def test_legacy_database_schema_is_migrated_with_reference_candle_column(tmp_path):
+    import sqlite3
+
+    database = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE forecasts (
+            prediction_id TEXT PRIMARY KEY,
+            symbol TEXT NOT NULL,
+            timeframe TEXT NOT NULL,
+            source TEXT NOT NULL,
+            agent TEXT NOT NULL,
+            direction TEXT NOT NULL CHECK(direction IN ('LONG', 'SHORT')),
+            strength REAL NOT NULL CHECK(strength >= 0 AND strength <= 1),
+            regime TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            horizon_bars INTEGER NOT NULL CHECK(horizon_bars > 0),
+            reference_price TEXT NOT NULL,
+            strategy_version TEXT NOT NULL
+        );
+        CREATE TABLE outcomes (
+            prediction_id TEXT PRIMARY KEY REFERENCES forecasts(prediction_id),
+            evaluated_at TEXT NOT NULL,
+            exit_price TEXT NOT NULL,
+            market_return_pct TEXT NOT NULL,
+            directional_return_pct TEXT NOT NULL,
+            label TEXT NOT NULL CHECK(label IN ('WIN', 'LOSS', 'NEUTRAL'))
+        );
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    ForecastStore(database)
+    connection = sqlite3.connect(database)
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(forecasts)")}
+    connection.close()
+    assert "reference_candle_at" in columns
