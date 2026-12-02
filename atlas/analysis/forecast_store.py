@@ -69,7 +69,8 @@ class ForecastStore:
                     created_at TEXT NOT NULL,
                     horizon_bars INTEGER NOT NULL CHECK(horizon_bars > 0),
                     reference_price TEXT NOT NULL,
-                    strategy_version TEXT NOT NULL
+                    strategy_version TEXT NOT NULL,
+                    reference_candle_at TEXT
                 );
                 CREATE TABLE IF NOT EXISTS outcomes (
                     prediction_id TEXT PRIMARY KEY REFERENCES forecasts(prediction_id),
@@ -85,6 +86,9 @@ class ForecastStore:
                     ON outcomes(evaluated_at);
                 """
             )
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(forecasts)")}
+            if "reference_candle_at" not in columns:
+                connection.execute("ALTER TABLE forecasts ADD COLUMN reference_candle_at TEXT")
 
     @staticmethod
     def _forecast_values(item: ForecastRecord) -> tuple[object, ...]:
@@ -93,6 +97,7 @@ class ForecastStore:
             item.direction.value, float(item.strength), item.regime,
             _utc_iso(item.created_at), item.horizon_bars, str(item.reference_price),
             item.strategy_version,
+            _utc_iso(item.reference_candle_at) if item.reference_candle_at else None,
         )
 
     def save_forecast(self, forecast: ForecastRecord) -> bool:
@@ -101,7 +106,7 @@ class ForecastStore:
         columns = (
             "prediction_id", "symbol", "timeframe", "source", "agent", "direction",
             "strength", "regime", "created_at", "horizon_bars", "reference_price",
-            "strategy_version",
+            "strategy_version", "reference_candle_at",
         )
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -190,6 +195,10 @@ class ForecastStore:
                 horizon_bars=row["horizon_bars"],
                 reference_price=Decimal(row["reference_price"]),
                 strategy_version=row["strategy_version"],
+                reference_candle_at=(
+                    datetime.fromisoformat(row["reference_candle_at"])
+                    if row["reference_candle_at"] else None
+                ),
             )
             for row in forecast_rows
         )
