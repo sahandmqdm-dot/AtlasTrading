@@ -155,8 +155,6 @@ kill_col, reset_col = st.columns([1, 2])
 with kill_col:
     if st.button("EMERGENCY STOP", type="secondary", use_container_width=True):
         execution_controller.emergency_stop("Dashboard emergency stop")
-        st.session_state["atlas_live_mode_request"] = False
-        st.session_state["atlas_live_mode_applied"] = False
         st.rerun()
 with reset_col:
     reset_phrase = st.text_input(
@@ -173,7 +171,6 @@ with reset_col:
             st.session_state["atlas_live_mode_blocker"] = (
                 "Emergency stop reset. Controller returned to disarmed/paper state."
             )
-            st.session_state["atlas_kill_reset_phrase"] = ""
             st.rerun()
         except ExecutionBlocked as exc:
             st.error(str(exc))
