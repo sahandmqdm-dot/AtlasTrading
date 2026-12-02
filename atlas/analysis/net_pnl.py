@@ -122,14 +122,14 @@ def calculate_net_trade_pnl(
     exit_slippage = exit_notional * cost_model.exit_slippage_rate
 
     events = list(funding_events)
+    if any(not isinstance(event, FundingEvent) for event in events):
+        raise TypeError("funding_events must contain FundingEvent instances")
     timestamps = [event.timestamp for event in events]
     if len(set(timestamps)) != len(timestamps):
         raise ValueError("duplicate funding event timestamp")
     funding_cashflow = D("0")
     included = 0
     for event in events:
-        if not isinstance(event, FundingEvent):
-            raise TypeError("funding_events must contain FundingEvent instances")
         if opened_at <= event.timestamp < closed_at:
             # Positive rate: LONG pays; SHORT receives. Negative rate reverses this.
             payment = quantity * contract_multiplier * event.mark_price * event.rate
