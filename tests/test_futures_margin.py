@@ -95,3 +95,15 @@ def test_rejects_cross_margin_until_supported(spec, tier):
             spec=cross, tier=tier, side=PositionSide.LONG, quantity=D("1"),
             entry_price=D("100"), mark_price=D("100"), leverage=D("10"),
         )
+
+
+def test_rejects_stale_mark_price(spec, tier):
+    now = datetime.now(timezone.utc)
+    with pytest.raises(ValueError, match="stale"):
+        assess_isolated_linear_liquidation(
+            spec=spec, tier=tier, side=PositionSide.LONG, quantity=D("1"),
+            entry_price=D("100"), mark_price=D("100"),
+            mark_source_timestamp=now - timedelta(seconds=20),
+            mark_received_timestamp=now, symbol="BTCUSDT", now=now,
+            leverage=D("10"),
+        )
