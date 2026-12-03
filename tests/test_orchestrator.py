@@ -32,8 +32,6 @@ def test_directional_consensus_is_research_only():
     assert result.eligible is True
     assert "paper simulation" in result.reasons[0]
 
-from atlas.agents.base import AgentResult, SignalSide
-from atlas.agents.orchestrator import decide
 
 
 def test_correlated_agents_do_not_multiply_family_weight():
