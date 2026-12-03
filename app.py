@@ -452,7 +452,6 @@ if scan is not None:
     )
 
 
-st.markdown(
 latest_scan = st.session_state.get("atlas_last_scan")
 st.markdown(render_neural_map(latest_scan), unsafe_allow_html=True)
 
