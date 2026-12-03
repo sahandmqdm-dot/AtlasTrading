@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
 
 import pytest
@@ -29,10 +30,15 @@ def tier():
     )
 
 
+def _fresh_mark():
+    now = datetime.now(timezone.utc)
+    return {"mark_source_timestamp": now - timedelta(seconds=1), "mark_received_timestamp": now, "symbol": "BTCUSDT", "now": now}
+
+
 def test_long_and_short_liquidation_prices_are_on_correct_sides(spec, tier):
     long = assess_isolated_linear_liquidation(
         spec=spec, tier=tier, side=PositionSide.LONG, quantity=D("1"),
-        entry_price=D("100"), mark_price=D("100"), leverage=D("10"),
+        entry_price=D("100"), mark_price=D("100"), leverage=D("10"), **_fresh_mark(),
     )
     short = assess_isolated_linear_liquidation(
         spec=spec, tier=tier, side=PositionSide.SHORT, quantity=D("1"),
@@ -59,7 +65,7 @@ def test_blocks_leverage_above_tier_maximum(spec, tier):
     with pytest.raises(ValueError, match="tier"):
         assess_isolated_linear_liquidation(
             spec=spec, tier=tier, side=PositionSide.LONG, quantity=D("1"),
-            entry_price=D("100"), mark_price=D("100"), leverage=D("30"),
+            entry_price=D("100"), mark_price=D("100"), leverage=D("30"), **_fresh_mark(),
         )
 
 
@@ -67,7 +73,7 @@ def test_blocks_quantity_not_aligned_to_contract_step(spec, tier):
     with pytest.raises(ValueError, match="quantity"):
         assess_isolated_linear_liquidation(
             spec=spec, tier=tier, side=PositionSide.LONG, quantity=D("0.0015"),
-            entry_price=D("100"), mark_price=D("100"), leverage=D("10"),
+            entry_price=D("100"), mark_price=D("100"), leverage=D("10"), **_fresh_mark(),
         )
 
 
