@@ -53,7 +53,8 @@ def test_long_and_short_liquidation_prices_are_on_correct_sides(spec, tier):
     )
     assert long.liquidation_price < D("100")
     assert short.liquidation_price > D("100")
-    assert long.status == short.status == LiquidationStatus.NORMAL
+    # At roughly 9.5% distance, the default 10% warning threshold applies.
+    assert long.status == short.status == LiquidationStatus.WARNING
 
 
 def test_mark_price_drives_liquidation_distance_status(spec, tier):
