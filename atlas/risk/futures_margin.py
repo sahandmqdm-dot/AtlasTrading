@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from datetime import datetime
+
+from atlas.market_data.futures_quality import validate_mark_price
 from enum import StrEnum
 
 D = Decimal
@@ -98,6 +101,11 @@ def assess_isolated_linear_liquidation(
     entry_price: Decimal,
     mark_price: Decimal,
     leverage: Decimal,
+    mark_source_timestamp: datetime,
+    mark_received_timestamp: datetime,
+    symbol: str,
+    now: datetime | None = None,
+    max_mark_age_seconds: float = 5.0,
     extra_margin: Decimal = D("0"),
     warning_distance: Decimal = D("0.10"),
     critical_distance: Decimal = D("0.05"),
@@ -110,6 +118,18 @@ def assess_isolated_linear_liquidation(
     Cross margin, inverse contracts, funding debits and exchange-specific
     liquidation fees are deliberately outside this initial model.
     """
+    mark_quality = validate_mark_price(
+        mark_price=mark_price,
+        source_timestamp=mark_source_timestamp,
+        received_timestamp=mark_received_timestamp,
+        symbol=symbol,
+        expected_symbol=spec.symbol,
+        now=now,
+        max_age_seconds=max_mark_age_seconds,
+    )
+    if not mark_quality.valid:
+        raise ValueError("invalid or stale Mark Price: " + "; ".join(mark_quality.errors))
+
     values = {
         "quantity": quantity,
         "entry_price": entry_price,
