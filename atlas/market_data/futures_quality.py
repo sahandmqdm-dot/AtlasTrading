@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+from math import isfinite
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,8 +40,9 @@ def validate_mark_price(
         errors.append("mark_price must be a finite positive Decimal")
     if not isinstance(symbol, str) or not symbol.strip() or symbol != expected_symbol:
         errors.append("mark price symbol mismatch")
-    if max_age_seconds < 0 or max_future_skew_seconds < 0:
-        errors.append("age and future-skew limits must be nonnegative")
+    if (not isfinite(max_age_seconds) or not isfinite(max_future_skew_seconds)
+            or max_age_seconds < 0 or max_future_skew_seconds < 0):
+        errors.append("age and future-skew limits must be finite and nonnegative")
     source_utc = source_timestamp.astimezone(timezone.utc)
     received_utc = received_timestamp.astimezone(timezone.utc)
     now_utc = clock.astimezone(timezone.utc)
