@@ -72,7 +72,7 @@ def decide(results: Iterable[AgentResult]) -> AgentResult:
         f"{family}:{'LONG' if signed > 0 else 'SHORT'}({abs(signed):.3f})"
         for family, signed in family_votes
     )
-    reasons = ("family-normalized research consensus; not an execution authorization",) + family_summary
+    reasons = ("family-normalized research consensus only; paper simulation requires separate validation",) + family_summary
     return AgentResult(
         agent="orchestrator", side=side, score=score,
         eligible=side != SignalSide.HOLD, veto=False, reasons=reasons,
