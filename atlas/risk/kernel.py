@@ -67,3 +67,63 @@ def check_portfolio_risk(*, equity: Decimal, existing_risk: Decimal, proposed_ri
     if total_fraction > max_total_risk_fraction: reasons.append("portfolio risk budget exceeded")
     if current_drawdown_fraction >= max_drawdown_fraction: reasons.append("drawdown halt threshold reached")
     return PortfolioRisk(not reasons,total_fraction,tuple(reasons))
+
+@dataclass(frozen=True, slots=True)
+class FuturesSizingPlan:
+    """Risk result explicitly carries the mark-price validation decision."""
+
+    approved: bool
+    sizing: SizingPlan | None
+    mark_quality: object
+    reasons: tuple[str, ...]
+
+
+def size_futures_position(
+    *,
+    equity: Decimal,
+    entry: Decimal,
+    stop: Decimal,
+    mark_price: Decimal | None,
+    mark_source_timestamp,
+    mark_received_timestamp,
+    symbol: str,
+    expected_symbol: str,
+    now=None,
+    max_mark_age_seconds: float = 5.0,
+    **sizing_options,
+) -> FuturesSizingPlan:
+    """Fail closed unless a fresh, correctly-scoped exchange Mark Price is present.
+
+    Mark Price is a mandatory risk reference, never silently replaced with last/trade price.
+    """
+    from atlas.market_data.futures_quality import validate_mark_price
+
+    quality = validate_mark_price(
+        mark_price=mark_price,
+        source_timestamp=mark_source_timestamp,
+        received_timestamp=mark_received_timestamp,
+        symbol=symbol,
+        expected_symbol=expected_symbol,
+        now=now,
+        max_age_seconds=max_mark_age_seconds,
+    )
+    if not quality.valid:
+        return FuturesSizingPlan(
+            approved=False,
+            sizing=None,
+            mark_quality=quality,
+            reasons=("Futures risk sizing blocked: invalid Mark Price",) + quality.errors,
+        )
+    sizing = size_position(
+        equity=equity,
+        entry=entry,
+        stop=stop,
+        **sizing_options,
+    )
+    return FuturesSizingPlan(
+        approved=sizing.approved,
+        sizing=sizing,
+        mark_quality=quality,
+        reasons=sizing.reasons,
+    )
+
