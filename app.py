@@ -86,7 +86,6 @@ if st.session_state.get("atlas_control_revision") != execution_status.revision:
 
 live_requested = st.toggle(
     "درخواست فعال‌سازی معاملات واقعی",
-    value=execution_status.live_requested,
     key="atlas_live_request_toggle",
     disabled=execution_status.kill_switch_latched,
     help="این کلید فقط درخواست را ثبت می‌کند؛ حالت PAPER و DRY_RUN تغییر نمی‌کنند و سفارش ارسال نمی‌شود.",
