@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import streamlit as st
 
 from atlas.analysis.engine import analyze_candles
@@ -10,6 +12,7 @@ from atlas.integrations.chartanalyzer import ChartAnalyzerClient
 from atlas.market_data.bybit import BybitMarketDataError, BybitMarketDataProvider
 from atlas.market_data.okx import OKXMarketDataError, OKXMarketDataProvider
 from atlas.safety import live_execution_check
+from atlas.execution_state_store import SQLiteExecutionStateStore
 from atlas.ui.neural_map import render_neural_map
 
 st.set_page_config(
@@ -67,6 +70,111 @@ st.markdown(
 <div class="topmeta"><span class="dot"></span>RESEARCH SYSTEM / PAPER MODE<br>BUILD 0.1.0 • EXCHANGE-AGNOSTIC</div></div>
 """,
     unsafe_allow_html=True,
+)
+
+# Durable state is local to this host. This UI has no verified operator
+# identity, so the actor label is audit context, not authentication.
+control_store = SQLiteExecutionStateStore(
+    Path(__file__).resolve().parent / "runtime" / "atlas_execution.sqlite3"
+)
+execution_status = control_store.snapshot()
+# Reconcile Streamlit widget state when another process/session changes the
+# durable revision. This happens before the widget is instantiated.
+if st.session_state.get("atlas_control_revision") != execution_status.revision:
+    st.session_state["atlas_live_request_toggle"] = execution_status.live_requested
+    st.session_state["atlas_control_revision"] = execution_status.revision
+
+live_requested = st.toggle(
+    "درخواست فعال‌سازی معاملات واقعی",
+    key="atlas_live_request_toggle",
+    disabled=execution_status.kill_switch_latched,
+    help="این کلید فقط درخواست را ثبت می‌کند؛ حالت PAPER و DRY_RUN تغییر نمی‌کنند و سفارش ارسال نمی‌شود.",
+)
+if live_requested != execution_status.live_requested:
+    if live_requested:
+        control_store.request_live(actor="local-dashboard")
+    else:
+        control_store.disarm(actor="local-dashboard")
+    st.rerun()
+
+st.markdown(
+    '<div class="panel-title">11 / EXECUTION MODE CONTROL</div>',
+    unsafe_allow_html=True,
+)
+execution_status = control_store.snapshot()
+mode_cols = st.columns([1, 1, 1.4, 1.4])
+mode_cols[0].metric("ACTIVE MODE", execution_status.mode)
+mode_cols[1].metric("DRY RUN", "ON")
+mode_cols[2].metric("LIVE REQUEST", "REQUESTED" if execution_status.live_requested else "OFF")
+mode_cols[3].metric(
+    "KILL SWITCH", "LATCHED" if execution_status.kill_switch_latched else "READY"
+)
+if execution_status.mode == "PAPER":
+    st.success("PAPER MODE ACTIVE — هیچ سفارش واقعی ارسال نمی‌شود.")
+else:
+    st.error("EMERGENCY STOP — ورود جدید و مجوزهای اجرا مسدود هستند.")
+if execution_status.live_requested:
+    st.warning(
+        "درخواست ثبت شده است؛ اما معاملات واقعی در این نسخه پیاده‌سازی نشده‌اند. "
+        "هیچ حساب یا مسیر ارسال سفارش متصل نیست."
+    )
+st.caption(
+    "Default: OFF / PAPER. خاموش‌کردن کلید درخواست را لغو می‌کند؛ "
+    "توقف اضطراری مستقل است و پس از راه‌اندازی مجدد نیز باقی می‌ماند."
+)
+kill_col, reset_col = st.columns([1, 2])
+with kill_col:
+    if st.button(
+        "EMERGENCY STOP",
+        type="secondary",
+        use_container_width=True,
+        disabled=execution_status.kill_switch_latched,
+    ):
+        control_store.emergency_stop(
+            actor="local-dashboard", reason="Dashboard emergency stop"
+        )
+        st.rerun()
+with reset_col:
+    reset_phrase = st.text_input(
+        "برای بازنشانی توقف اضطراری بنویسید: RESET EMERGENCY STOP",
+        type="password",
+        key="atlas_kill_reset_phrase",
+    )
+    if st.button(
+        "Reset kill switch",
+        disabled=not execution_status.kill_switch_latched,
+    ):
+        try:
+            control_store.reset_kill_switch(
+                actor="local-dashboard", confirmation=reset_phrase
+            )
+            st.success("Emergency stop reset. Controller remains in PAPER mode.")
+            st.rerun()
+        except RuntimeError as exc:
+            st.error(str(exc))
+
+audit = control_store.audit_events(limit=20)
+if audit:
+    st.dataframe(
+        [
+            {
+                "Time (UTC)": event["occurred_at"],
+                "Actor": event["actor"],
+                "Action": event["action"],
+                "Mode": f"{event['previous_mode']} → {event['next_mode']}",
+                "Revision": event["revision"],
+            }
+            for event in audit
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+st.warning(
+    "LIVE TRADING LOCKED — DRY_RUN is enabled, LIVE_TRADING_ENABLED is false, "
+    "and no exchange order adapter exists. This request toggle cannot submit orders. "
+    "The local control database is not an authenticated multi-user service; do not "
+    "expose this dashboard to an untrusted network."
 )
 
 left, center, right = st.columns([1.03, 1.48, 1.03], gap="medium")
@@ -342,6 +450,7 @@ if scan is not None:
         "snapshots. Wallet balances and account equity are not requested or passed to any agent. "
         "Paper sizing will use a separate virtual ledger; it cannot change the market-direction votes."
     )
+
 
 latest_scan = st.session_state.get("atlas_last_scan")
 st.markdown(render_neural_map(latest_scan), unsafe_allow_html=True)

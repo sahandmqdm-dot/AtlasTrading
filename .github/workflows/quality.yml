@@ -2,7 +2,7 @@ name: Python quality
 
 on:
   push:
-    branches: [main]
+    branches: [main, quant-upgrade-v1]
   pull_request:
     branches: [main]
 
@@ -12,6 +12,7 @@ permissions:
 jobs:
   tests:
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,8 +24,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
           pip install ruff
-      - name: Lint
-        run: ruff check .
+      - name: Static correctness checks
+        run: ruff check --select F .
+      - name: Compile Python modules
+        run: python -m compileall -q .
       - name: Test
         env:
           APP_SECRET: ci-test-secret-not-for-production

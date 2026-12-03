@@ -161,3 +161,79 @@ class BybitMarketDataProvider(MarketDataProvider):
             raise BybitMarketDataError(f"Invalid Bybit kline data: {exc}") from exc
 
         return sorted(candles, key=lambda candle: candle.timestamp)
+
+
+    def fetch_ohlcv_range(
+        self, symbol: str, timeframe: str, start: datetime, end: datetime, *, max_pages: int = 100
+    ) -> list[OHLCV]:
+        """Fetch an exact inclusive range using Bybit V5 backward pagination."""
+        normalized_symbol = symbol.strip().upper().replace("/", "")
+        if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized_symbol):
+            raise ValueError("symbol must contain 5-30 alphanumeric characters")
+        if timeframe not in _INTERVALS or timeframe in {"1M", "1w"}:
+            raise ValueError("range pagination supports fixed intraday and daily timeframes only")
+        if start.tzinfo is None or start.utcoffset() is None or end.tzinfo is None or end.utcoffset() is None:
+            raise ValueError("start and end must be timezone-aware")
+        if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+            raise ValueError("max_pages must be a positive integer")
+        start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+        if end_utc < start_utc:
+            raise ValueError("end must not precede start")
+        amount = int(timeframe[:-1])
+        seconds = {"m": 60, "h": 3600, "d": 86400, "w": 604800}[timeframe[-1]]
+        interval_ms = amount * seconds * 1000
+        start_ms = int(start_utc.timestamp() * 1000)
+        end_ms = int(end_utc.timestamp() * 1000)
+        if start_ms % interval_ms or end_ms % interval_ms:
+            raise ValueError("start and end must align to candle-open boundaries")
+        expected = list(range(start_ms, end_ms + 1, interval_ms))
+        if len(expected) > max_pages * 1000:
+            raise ValueError("requested range exceeds max_pages * 1000 candles")
+        collected: dict[int, OHLCV] = {}
+        cursor_end = end_ms
+        for _ in range(max_pages):
+            payload = self._get_json("/v5/market/kline", {
+                "category": self.market_type, "symbol": normalized_symbol,
+                "interval": _INTERVALS[timeframe], "start": str(start_ms),
+                "end": str(cursor_end), "limit": "1000",
+            })
+            rows = payload.get("result", {}).get("list")
+            if not isinstance(rows, list):
+                raise BybitMarketDataError("Bybit kline response is missing result.list")
+            if not rows:
+                break
+            page_stamps = []
+            for row in rows:
+                if not isinstance(row, list) or len(row) < 6:
+                    raise BybitMarketDataError("Malformed Bybit kline row")
+                try:
+                    stamp = int(row[0])
+                    values = [Decimal(str(value)) for value in row[1:6]]
+                    if any(not value.is_finite() or value < 0 for value in values):
+                        raise ValueError("invalid OHLCV number")
+                    op, high, low, close, volume = values
+                    if min(op, high, low, close) <= 0 or high < max(op, close, low) or low > min(op, close, high):
+                        raise ValueError("inconsistent OHLC values")
+                except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+                    raise BybitMarketDataError(f"Invalid Bybit kline data: {exc}") from exc
+                page_stamps.append(stamp)
+                if start_ms <= stamp <= end_ms:
+                    candle = OHLCV(datetime.fromtimestamp(stamp / 1000, tz=UTC), op, high, low, close, volume, normalized_symbol, timeframe, self.name)
+                    if stamp in collected and collected[stamp] != candle:
+                        raise BybitMarketDataError("conflicting duplicate candle across pages")
+                    collected[stamp] = candle
+            oldest = min(page_stamps)
+            if oldest <= start_ms:
+                break
+            next_end = oldest - 1
+            if next_end >= cursor_end:
+                raise BybitMarketDataError("pagination cursor did not move backwards")
+            cursor_end = next_end
+        else:
+            raise BybitMarketDataError("historical pagination exceeded max_pages")
+        if sorted(collected) != expected:
+            raise BybitMarketDataError(f"historical range incomplete: expected {len(expected)} candles, received {len(collected)}")
+        now_ms = int(datetime.now(UTC).timestamp() * 1000)
+        if any(stamp + interval_ms > now_ms for stamp in expected):
+            raise BybitMarketDataError("requested range contains an unclosed candle")
+        return [collected[stamp] for stamp in expected]

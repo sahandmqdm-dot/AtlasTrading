@@ -10,7 +10,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
+from atlas.market_data.base import (
+    FundingRateRecord,
+    OHLCV,
+    MarketDataProvider,
+    ProviderCapabilities,
+)
 
 _INTERVALS = {
     "1m": "1m",
@@ -178,6 +183,102 @@ class OKXMarketDataProvider(MarketDataProvider):
         except (KeyError, ValueError, TypeError, InvalidOperation, ZeroDivisionError) as exc:
             raise OKXMarketDataError(f"Invalid OKX derivatives data: {exc}") from exc
 
+
+    def fetch_funding_history(
+        self,
+        symbol: str,
+        start: datetime,
+        end: datetime,
+        *,
+        max_pages: int = 100,
+    ) -> list[FundingRateRecord]:
+        """Fetch realized funding settlements in an inclusive UTC time range.
+
+        OKX's `after` cursor requests records older than the supplied
+        fundingTime. The first cursor is end + 1 ms; subsequent cursors use
+        the oldest timestamp from the preceding page. Mark prices are not
+        included because they must be joined from a separate historical feed.
+        """
+        instrument_id = self._instrument_id(symbol)
+        if (
+            start.tzinfo is None or start.utcoffset() is None
+            or end.tzinfo is None or end.utcoffset() is None
+        ):
+            raise ValueError("start and end must be timezone-aware")
+        start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+        if end_utc < start_utc:
+            raise ValueError("end must not precede start")
+        if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+            raise ValueError("max_pages must be a positive integer")
+
+        start_ms = int(start_utc.timestamp() * 1000)
+        end_ms = int(end_utc.timestamp() * 1000)
+        cursor = end_ms + 1
+        records: dict[int, FundingRateRecord] = {}
+        reached_start = False
+
+        for page_number in range(max_pages):
+            payload = self._get_json(
+                "/api/v5/public/funding-rate-history",
+                {"instId": instrument_id, "after": str(cursor), "limit": "400"},
+            )
+            rows = payload.get("data")
+            if not isinstance(rows, list):
+                raise OKXMarketDataError("OKX funding history response is missing data")
+            if not rows:
+                reached_start = True
+                break
+
+            page_timestamps: list[int] = []
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise OKXMarketDataError("Malformed OKX funding history row")
+                try:
+                    if row.get("instId") != instrument_id:
+                        raise ValueError("funding instrument mismatch")
+                    stamp = int(row["fundingTime"])
+                    # Historical records represent completed settlements. Prefer
+                    # realizedRate; never substitute a prospective fundingRate.
+                    rate_text = row.get("realizedRate")
+                    if rate_text in (None, ""):
+                        raise ValueError("settled realizedRate is missing")
+                    rate = Decimal(str(rate_text))
+                    if not rate.is_finite():
+                        raise ValueError("funding rate is not finite")
+                    page_timestamps.append(stamp)
+                    if start_ms <= stamp <= end_ms:
+                        record = FundingRateRecord(
+                            timestamp=datetime.fromtimestamp(stamp / 1000, tz=UTC),
+                            rate=rate,
+                            symbol=instrument_id,
+                            source=self.name,
+                        )
+                        if stamp in records and records[stamp] != record:
+                            raise ValueError("conflicting duplicate funding settlement")
+                        records[stamp] = record
+                except (KeyError, ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+                    raise OKXMarketDataError(f"Invalid OKX funding history data: {exc}") from exc
+
+            if not page_timestamps:
+                reached_start = True
+                break
+            oldest = min(page_timestamps)
+            if oldest <= start_ms:
+                reached_start = True
+                break
+            if oldest >= cursor:
+                raise OKXMarketDataError("OKX funding pagination cursor did not move backward")
+            cursor = oldest
+
+            if page_number == max_pages - 1:
+                raise OKXMarketDataError(
+                    "OKX funding history exceeded max_pages before reaching requested start"
+                )
+
+        if not reached_start and records:
+            raise OKXMarketDataError("OKX funding history range may be incomplete")
+        return [records[key] for key in sorted(records)]
+
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
         instrument_id = self._instrument_id(symbol)
         if timeframe not in _INTERVALS:
@@ -228,3 +329,93 @@ class OKXMarketDataProvider(MarketDataProvider):
             raise OKXMarketDataError(f"Invalid OKX candle data: {exc}") from exc
 
         return sorted(candles, key=lambda candle: candle.timestamp)
+
+    def fetch_ohlcv_range(
+        self, symbol: str, timeframe: str, start: datetime, end: datetime, *, max_pages: int = 100
+    ) -> list[OHLCV]:
+        """Fetch confirmed historical candles using OKX's exclusive ``after`` cursor."""
+        import time
+        instrument_id = self._instrument_id(symbol)
+        range_intervals = {
+            "1m": ("1m", 60), "3m": ("3m", 180), "5m": ("5m", 300),
+            "15m": ("15m", 900), "30m": ("30m", 1800),
+            "1h": ("1H", 3600), "2h": ("2H", 7200), "4h": ("4H", 14400),
+            "6h": ("6Hutc", 21600), "12h": ("12Hutc", 43200),
+            "1d": ("1Dutc", 86400), "1w": ("1Wutc", 604800),
+        }
+        if timeframe not in range_intervals:
+            raise ValueError("unsupported OKX historical timeframe")
+        if start.tzinfo is None or start.utcoffset() is None or end.tzinfo is None or end.utcoffset() is None:
+            raise ValueError("start and end must be timezone-aware")
+        if isinstance(max_pages, bool) or not isinstance(max_pages, int) or max_pages < 1:
+            raise ValueError("max_pages must be a positive integer")
+        start_utc, end_utc = start.astimezone(UTC), end.astimezone(UTC)
+        if end_utc < start_utc:
+            raise ValueError("end must not precede start")
+        bar, seconds = range_intervals[timeframe]
+        interval_ms = seconds * 1000
+        start_ms, end_ms = int(start_utc.timestamp() * 1000), int(end_utc.timestamp() * 1000)
+        if start_ms % interval_ms or end_ms % interval_ms:
+            raise ValueError("start and end must align to UTC candle-open boundaries")
+        expected = list(range(start_ms, end_ms + 1, interval_ms))
+        if len(expected) > max_pages * 100:
+            raise ValueError("requested range exceeds max_pages * 100 candles")
+        collected: dict[int, OHLCV] = {}
+        cursor = end_ms + 1
+        for page in range(max_pages):
+            payload = self._get_json(
+                "/api/v5/market/history-candles",
+                {"instId": instrument_id, "bar": bar, "after": str(cursor), "limit": "100"},
+            )
+            rows = payload.get("data")
+            if not isinstance(rows, list):
+                raise OKXMarketDataError("OKX history-candles response is missing data")
+            if not rows:
+                break
+            page_stamps: list[int] = []
+            for row in rows:
+                if not isinstance(row, list) or len(row) < 9:
+                    raise OKXMarketDataError("Malformed OKX historical candle row")
+                try:
+                    stamp = int(row[0])
+                    page_stamps.append(stamp)
+                    if not start_ms <= stamp <= end_ms or str(row[8]) != "1":
+                        continue
+                    prices = [Decimal(str(value)) for value in row[1:5]]
+                    volume = Decimal(str(row[6]))
+                    if any(not value.is_finite() or value <= 0 for value in prices):
+                        raise ValueError("invalid OHLC price")
+                    if not volume.is_finite() or volume < 0:
+                        raise ValueError("invalid volume")
+                    op, high, low, close = prices
+                    if high < max(op, close, low) or low > min(op, close, high):
+                        raise ValueError("inconsistent OHLC values")
+                except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+                    raise OKXMarketDataError(f"Invalid OKX historical candle: {exc}") from exc
+                candle = OHLCV(
+                    timestamp=datetime.fromtimestamp(stamp / 1000, tz=UTC),
+                    open=op, high=high, low=low, close=close, volume=volume,
+                    symbol=symbol, timeframe=timeframe, source=self.name,
+                )
+                if stamp in collected and collected[stamp] != candle:
+                    raise OKXMarketDataError("conflicting duplicate candle across pages")
+                collected[stamp] = candle
+            oldest = min(page_stamps)
+            if oldest <= start_ms:
+                break
+            if oldest >= cursor:
+                raise OKXMarketDataError("OKX historical pagination cursor did not move backwards")
+            cursor = oldest
+            if page + 1 < max_pages:
+                time.sleep(0.1)  # 20 requests / 2 seconds public endpoint limit
+        else:
+            raise OKXMarketDataError("OKX historical pagination exceeded max_pages")
+        if sorted(collected) != expected:
+            raise OKXMarketDataError(
+                f"OKX historical range incomplete: expected {len(expected)} confirmed candles, "
+                f"received {len(collected)}"
+            )
+        now_ms = int(datetime.now(UTC).timestamp() * 1000)
+        if any(stamp + interval_ms > now_ms for stamp in expected):
+            raise OKXMarketDataError("requested range contains an unclosed candle")
+        return [collected[stamp] for stamp in expected]

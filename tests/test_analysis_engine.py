@@ -36,8 +36,11 @@ def test_engine_runs_all_fifteen_agents_without_wallet_balance_veto():
     assert len(scan.agent_results) == 15
     assert scan.data_quality.allowed is True
     assert scan.source == "okx"
-    assert scan.consensus.side == SignalSide.LONG
-    assert scan.consensus.veto is False
+    assert scan.context["regime_label"] == "trend_up"
+    assert scan.consensus.side == SignalSide.HOLD
+    assert scan.consensus.veto is True
+    assert scan.evidence.accepted is False
+    assert any("evidence_quality" in reason for reason in scan.consensus.reasons)
     portfolio = next(item for item in scan.agent_results if item.agent == "portfolio_manager")
     assert portfolio.veto is False
     assert "wallet balances are isolated" in portfolio.reasons[0]
@@ -107,6 +110,7 @@ def test_live_derivatives_metrics_reach_their_specialist_agents():
     assert by_name["order_flow"].side == SignalSide.LONG
     assert by_name["liquidation_analysis"].side == SignalSide.LONG
     assert "historical change unavailable" in by_name["open_interest"].reasons[0]
+    assert scan.evidence.accepted is False
 
 
 def test_invalid_derivatives_metric_is_rejected():
@@ -117,3 +121,31 @@ def test_invalid_derivatives_metric_is_rejected():
             now=rows[-1].timestamp + timedelta(seconds=10),
             market_metrics={"order_flow_imbalance": 2.0},
         )
+
+
+def test_engine_rejects_unsorted_input_instead_of_silently_sorting():
+    rows = _candles()
+    rows[1], rows[2] = rows[2], rows[1]
+    with pytest.raises(ValueError, match="timestamps are not strictly increasing"):
+        analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+
+
+def test_engine_exposes_non_blocking_candle_gap_warnings():
+    rows = _candles()
+    shift = timedelta(minutes=15)
+    for index in range(41, len(rows)):
+        row = rows[index]
+        rows[index] = OHLCV(
+            timestamp=row.timestamp + shift,
+            open=row.open,
+            high=row.high,
+            low=row.low,
+            close=row.close,
+            volume=row.volume,
+            symbol=row.symbol,
+            timeframe=row.timeframe,
+            source=row.source,
+        )
+    scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+    assert scan.data_quality.allowed
+    assert any("gap detected" in warning for warning in scan.integrity_warnings)
