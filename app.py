@@ -72,86 +72,68 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# The controller is session-scoped for this single-process Streamlit UI.
-# Production deployment must move this state to an authenticated shared backend.
-if "atlas_execution_controller" not in st.session_state:
-    st.session_state["atlas_execution_controller"] = LiveExecutionController(
-        dry_run=settings.dry_run,
-        live_release_enabled=settings.live_trading_enabled,
-    )
-if "atlas_live_mode_request" not in st.session_state:
-    st.session_state["atlas_live_mode_request"] = False
-if "atlas_live_mode_applied" not in st.session_state:
-    st.session_state["atlas_live_mode_applied"] = False
-if "atlas_live_mode_blocker" not in st.session_state:
-    st.session_state["atlas_live_mode_blocker"] = (
-        "Live order routing is not released in this build."
-    )
+# Durable state is local to this host. This UI has no verified operator
+# identity, so the actor label is audit context, not authentication.
+control_store = SQLiteExecutionStateStore(
+    Path(__file__).resolve().parent / "runtime" / "atlas_execution.sqlite3"
+)
+execution_status = control_store.snapshot()
+# Reconcile Streamlit widget state when another process/session changes the
+# durable revision. This happens before the widget is instantiated.
+if st.session_state.get("atlas_control_revision") != execution_status.revision:
+    st.session_state["atlas_live_request_toggle"] = execution_status.live_requested
+    st.session_state["atlas_control_revision"] = execution_status.revision
 
-execution_controller = st.session_state["atlas_execution_controller"]
 live_requested = st.toggle(
     "درخواست فعال‌سازی معاملات واقعی",
-    key="atlas_live_mode_request",
-    help="روشن‌کردن این گزینه فقط درخواست را ثبت می‌کند؛ فعال‌سازی واقعی تا تکمیل اتصال امن صرافی مسدود است.",
+    value=execution_status.live_requested,
+    key="atlas_live_request_toggle",
+    disabled=execution_status.kill_switch_latched,
+    help="این کلید فقط درخواست را ثبت می‌کند؛ حالت PAPER و DRY_RUN تغییر نمی‌کنند و سفارش ارسال نمی‌شود.",
 )
-if live_requested != st.session_state["atlas_live_mode_applied"]:
+if live_requested != execution_status.live_requested:
     if live_requested:
-        not_ready = LiveReadiness(
-            operator_authenticated=False,
-            exchange_connected=False,
-            account_readable=False,
-            trade_permission=False,
-            withdrawals_disabled=False,
-            ip_allowlisted=False,
-            account_eligible=False,
-            risk_engine_healthy=False,
-            market_data_fresh=False,
-            clock_synchronized=False,
-        )
-        try:
-            execution_controller.arm_live(
-                not_ready,
-                confirmation=execution_controller.ARM_PHRASE,
-            )
-            st.session_state["atlas_live_mode_blocker"] = ""
-        except (ExecutionBlocked, TypeError) as exc:
-            st.session_state["atlas_live_mode_blocker"] = str(exc)
+        control_store.request_live(actor="local-dashboard")
     else:
-        execution_controller.disarm()
-        st.session_state["atlas_live_mode_blocker"] = (
-            "Live mode request withdrawn. Paper mode remains the active mode."
-        )
-    st.session_state["atlas_live_mode_applied"] = live_requested
+        control_store.disarm(actor="local-dashboard")
+    st.rerun()
 
 st.markdown(
     '<div class="panel-title">11 / EXECUTION MODE CONTROL</div>',
     unsafe_allow_html=True,
 )
-mode_status = execution_controller.status()
+execution_status = control_store.snapshot()
 mode_cols = st.columns([1, 1, 1.4, 1.4])
-mode_cols[0].metric("ACTIVE MODE", mode_status.mode.value)
-mode_cols[1].metric("DRY RUN", "ON" if mode_status.dry_run else "OFF")
-mode_cols[2].metric("LIVE RELEASE", "LOCKED" if not mode_status.live_release_enabled else "AVAILABLE")
-mode_cols[3].metric("KILL SWITCH", "LATCHED" if mode_status.kill_switch_latched else "READY")
-if mode_status.mode is ExecutionMode.PAPER:
+mode_cols[0].metric("ACTIVE MODE", execution_status.mode)
+mode_cols[1].metric("DRY RUN", "ON")
+mode_cols[2].metric("LIVE REQUEST", "REQUESTED" if execution_status.live_requested else "OFF")
+mode_cols[3].metric(
+    "KILL SWITCH", "LATCHED" if execution_status.kill_switch_latched else "READY"
+)
+if execution_status.mode == "PAPER":
     st.success("PAPER MODE ACTIVE — هیچ سفارش واقعی ارسال نمی‌شود.")
-elif mode_status.mode is ExecutionMode.HALTED:
-    st.error("EMERGENCY STOP — تمام مجوزهای معلق باطل شده‌اند.")
 else:
-    st.warning("LIVE MODE IS NOT ENABLED.")
-if live_requested and st.session_state["atlas_live_mode_blocker"]:
+    st.error("EMERGENCY STOP — ورود جدید و مجوزهای اجرا مسدود هستند.")
+if execution_status.live_requested:
     st.warning(
-        "درخواست حالت واقعی ثبت شد، اما موتور اجرا آن را رد کرد: "
-        + st.session_state["atlas_live_mode_blocker"]
+        "درخواست ثبت شده است؛ اما معاملات واقعی در این نسخه پیاده‌سازی نشده‌اند. "
+        "هیچ حساب یا مسیر ارسال سفارش متصل نیست."
     )
 st.caption(
-    "Default: OFF / PAPER. خاموش‌کردن کلید درخواست حالت زنده را لغو می‌کند؛ "
-    "توقف اضطراری مستقل است و برای بازنشانی به تأیید جداگانه نیاز دارد."
+    "Default: OFF / PAPER. خاموش‌کردن کلید درخواست را لغو می‌کند؛ "
+    "توقف اضطراری مستقل است و پس از راه‌اندازی مجدد نیز باقی می‌ماند."
 )
 kill_col, reset_col = st.columns([1, 2])
 with kill_col:
-    if st.button("EMERGENCY STOP", type="secondary", use_container_width=True):
-        execution_controller.emergency_stop("Dashboard emergency stop")
+    if st.button(
+        "EMERGENCY STOP",
+        type="secondary",
+        use_container_width=True,
+        disabled=execution_status.kill_switch_latched,
+    ):
+        control_store.emergency_stop(
+            actor="local-dashboard", reason="Dashboard emergency stop"
+        )
         st.rerun()
 with reset_col:
     reset_phrase = st.text_input(
@@ -161,16 +143,40 @@ with reset_col:
     )
     if st.button(
         "Reset kill switch",
-        disabled=not mode_status.kill_switch_latched,
+        disabled=not execution_status.kill_switch_latched,
     ):
         try:
-            execution_controller.reset_kill_switch(confirmation=reset_phrase)
-            st.session_state["atlas_live_mode_blocker"] = (
-                "Emergency stop reset. Controller returned to disarmed/paper state."
+            control_store.reset_kill_switch(
+                actor="local-dashboard", confirmation=reset_phrase
             )
+            st.success("Emergency stop reset. Controller remains in PAPER mode.")
             st.rerun()
-        except ExecutionBlocked as exc:
+        except RuntimeError as exc:
             st.error(str(exc))
+
+audit = control_store.audit_events(limit=20)
+if audit:
+    st.dataframe(
+        [
+            {
+                "Time (UTC)": event["occurred_at"],
+                "Actor": event["actor"],
+                "Action": event["action"],
+                "Mode": f"{event['previous_mode']} → {event['next_mode']}",
+                "Revision": event["revision"],
+            }
+            for event in audit
+        ],
+        width="stretch",
+        hide_index=True,
+    )
+
+st.warning(
+    "LIVE TRADING LOCKED — DRY_RUN is enabled, LIVE_TRADING_ENABLED is false, "
+    "and no exchange order adapter exists. This request toggle cannot submit orders. "
+    "The local control database is not an authenticated multi-user service; do not "
+    "expose this dashboard to an untrusted network."
+)
 
 left, center, right = st.columns([1.03, 1.48, 1.03], gap="medium")
 
