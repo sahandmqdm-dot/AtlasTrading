@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from math import isfinite
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -37,11 +40,13 @@ class OKXMarketDataProvider(MarketDataProvider):
 
     name = "okx"
 
-    def __init__(self, timeout_seconds: float = 8.0, base_url: str = "https://www.okx.com") -> None:
+    def __init__(self, timeout_seconds: float = 8.0, base_url: str | None = None) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
         self.timeout_seconds = timeout_seconds
-        self.base_url = base_url.rstrip("/")
+        self.base_url = (base_url or os.getenv("OKX_API_BASE_URL", "https://www.okx.com")).rstrip(
+            "/"
+        )
 
     def capabilities(self) -> ProviderCapabilities:
         return ProviderCapabilities(
@@ -69,7 +74,7 @@ class OKXMarketDataProvider(MarketDataProvider):
             UnicodeDecodeError,
             json.JSONDecodeError,
         ) as exc:
-            raise OKXMarketDataError(f"OKX public API request failed: {exc}") from exc
+            raise OKXMarketDataError(f"OKX public API request failed for {path}: {exc}") from exc
         if not isinstance(payload, dict) or payload.get("code") != "0":
             code = payload.get("code", "invalid") if isinstance(payload, dict) else "invalid"
             message = (
@@ -105,26 +110,81 @@ class OKXMarketDataProvider(MarketDataProvider):
             return symbol.strip().upper()
         raise ValueError("Only USDT-margined linear swap symbols are supported")
 
+    def fetch_mark_price(self, symbol: str) -> dict[str, str | float]:
+        """Fetch exchange mark, last and index prices from their authoritative endpoints."""
+        instrument_id = self._instrument_id(symbol)
+        index_id = instrument_id.removesuffix("-SWAP")
+
+        # These values are separate OKX data streams/endpoints; the ticker endpoint
+        # does not reliably include markPx. Fetch concurrently to reduce scan latency.
+        requests = (
+            ("mark", "/api/v5/public/mark-price", {"instType": "SWAP", "instId": instrument_id}),
+            ("ticker", "/api/v5/market/ticker", {"instId": instrument_id}),
+            ("index", "/api/v5/market/index-tickers", {"instId": index_id}),
+        )
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix="okx-price") as executor:
+            futures = {
+                name: executor.submit(self._get_json, path, params)
+                for name, path, params in requests
+            }
+            payloads = {name: future.result() for name, future in futures.items()}
+
+        try:
+            rows = {name: payload.get("data") for name, payload in payloads.items()}
+            if any(not isinstance(items, list) or len(items) != 1 for items in rows.values()):
+                raise ValueError("price endpoints must each return exactly one instrument")
+            mark_row, ticker_row, index_row = (
+                rows[name][0] for name in ("mark", "ticker", "index")
+            )
+            mark = Decimal(str(mark_row["markPx"]))
+            last = Decimal(str(ticker_row["last"]))
+            index = Decimal(str(index_row["idxPx"]))
+            timestamp_ms = int(mark_row["ts"])
+            if any(not value.is_finite() or value <= 0 for value in (mark, last, index)):
+                raise ValueError("non-positive or non-finite exchange price")
+            if timestamp_ms <= 0:
+                raise ValueError("invalid exchange mark-price timestamp")
+            timestamp = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC).isoformat()
+        except (KeyError, ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            raise OKXMarketDataError(f"Invalid OKX mark/last/index price data: {exc}") from exc
+        return {
+            "symbol": instrument_id,
+            "mark_price": float(mark),
+            "last_price": float(last),
+            "index_price": float(index),
+            "timestamp": timestamp,
+            "source": self.name,
+        }
+
     def fetch_derivatives_metrics(self, symbol: str) -> dict[str, float | int]:
         """Fetch current funding, open interest, order-book depth and liquidation context."""
         instrument_id = self._instrument_id(symbol)
         underlying = instrument_id.removesuffix("-SWAP")
 
-        funding_payload = self._get_json("/api/v5/public/funding-rate", {"instId": instrument_id})
-        interest_payload = self._get_json(
-            "/api/v5/public/open-interest",
-            {"instType": "SWAP", "instId": instrument_id},
+        requests = (
+            ("funding", "/api/v5/public/funding-rate", {"instId": instrument_id}),
+            (
+                "interest",
+                "/api/v5/public/open-interest",
+                {"instType": "SWAP", "instId": instrument_id},
+            ),
+            ("book", "/api/v5/market/books", {"instId": instrument_id, "sz": "20"}),
+            (
+                "liquidations",
+                "/api/v5/public/liquidation-orders",
+                {"instType": "SWAP", "uly": underlying, "state": "filled", "limit": "100"},
+            ),
         )
-        book_payload = self._get_json("/api/v5/market/books", {"instId": instrument_id, "sz": "20"})
-        liquidation_payload = self._get_json(
-            "/api/v5/public/liquidation-orders",
-            {
-                "instType": "SWAP",
-                "uly": underlying,
-                "state": "filled",
-                "limit": "100",
-            },
-        )
+        # Independent public endpoints can be fetched in parallel. This keeps the
+        # worst-case latency near one timeout window rather than four sequential ones.
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="okx-derivatives") as executor:
+            futures = {
+                name: executor.submit(self._get_json, path, params)
+                for name, path, params in requests
+            }
+            funding_payload, interest_payload, book_payload, liquidation_payload = (
+                futures[name].result() for name in ("funding", "interest", "book", "liquidations")
+            )
 
         try:
             funding_rows = funding_payload.get("data", [])
@@ -135,33 +195,68 @@ class OKXMarketDataProvider(MarketDataProvider):
                 raise OKXMarketDataError("OKX derivatives response is missing required data")
 
             funding_rate = Decimal(str(funding_rows[0]["fundingRate"]))
-            open_interest = Decimal(str(interest_rows[0].get("oiCcy", interest_rows[0]["oi"])))
+            open_interest_raw = interest_rows[0].get("oiCcy") or interest_rows[0].get("oi")
+            open_interest = Decimal(str(open_interest_raw))
             book = book_rows[0]
             bids = book.get("bids", [])
             asks = book.get("asks", [])
             if not bids or not asks:
                 raise OKXMarketDataError("OKX order book is missing bid or ask depth")
 
-            bid_notional = sum(Decimal(str(level[0])) * Decimal(str(level[1])) for level in bids)
-            ask_notional = sum(Decimal(str(level[0])) * Decimal(str(level[1])) for level in asks)
+            def parse_depth(levels, *, side):
+                parsed = []
+                for level in levels:
+                    if not isinstance(level, list) or len(level) < 2:
+                        raise ValueError("malformed order-book level")
+                    price, size = Decimal(str(level[0])), Decimal(str(level[1]))
+                    if not price.is_finite() or not size.is_finite() or price <= 0 or size <= 0:
+                        raise ValueError("invalid order-book price or size")
+                    parsed.append((price, size))
+                if side == "bid" and any(
+                    parsed[i][0] < parsed[i + 1][0] for i in range(len(parsed) - 1)
+                ):
+                    raise ValueError("bid levels are not descending")
+                if side == "ask" and any(
+                    parsed[i][0] > parsed[i + 1][0] for i in range(len(parsed) - 1)
+                ):
+                    raise ValueError("ask levels are not ascending")
+                return parsed
+
+            parsed_bids = parse_depth(bids, side="bid")
+            parsed_asks = parse_depth(asks, side="ask")
+            if parsed_bids[0][0] >= parsed_asks[0][0]:
+                raise OKXMarketDataError("OKX order book is crossed or locked")
+            bid_notional = sum(price * size for price, size in parsed_bids)
+            ask_notional = sum(price * size for price, size in parsed_asks)
             total_depth = bid_notional + ask_notional
-            if total_depth <= 0:
-                raise OKXMarketDataError("OKX order-book depth is zero")
+            if not total_depth.is_finite() or total_depth <= 0:
+                raise OKXMarketDataError("OKX order-book depth is invalid or zero")
 
             details = liquidation_rows[0].get("details", []) if liquidation_rows else []
-            long_liquidations = sum(
-                Decimal(str(item["sz"]))
-                for item in details
-                if str(item.get("posSide", "")).lower() == "long"
-            )
-            short_liquidations = sum(
-                Decimal(str(item["sz"]))
-                for item in details
-                if str(item.get("posSide", "")).lower() == "short"
-            )
+            if not isinstance(details, list):
+                raise ValueError("malformed liquidation detail rows")
+            long_liquidations = Decimal(0)
+            short_liquidations = Decimal(0)
+            for item in details:
+                if not isinstance(item, dict):
+                    raise ValueError("malformed liquidation detail")
+                size = Decimal(str(item.get("sz")))
+                if not size.is_finite() or size < 0:
+                    raise ValueError("invalid liquidation size")
+                side = str(item.get("posSide", "")).lower()
+                if side == "long":
+                    long_liquidations += size
+                elif side == "short":
+                    short_liquidations += size
             total_liquidations = long_liquidations + short_liquidations
 
-            if not funding_rate.is_finite() or not open_interest.is_finite() or open_interest < 0:
+            if (
+                not funding_rate.is_finite()
+                or not open_interest.is_finite()
+                or open_interest < 0
+                or not isfinite(float(funding_rate))
+                or not isfinite(float(open_interest))
+            ):
                 raise OKXMarketDataError("OKX returned invalid funding or open-interest values")
 
             metrics: dict[str, float | int] = {
@@ -178,41 +273,228 @@ class OKXMarketDataProvider(MarketDataProvider):
         except (KeyError, ValueError, TypeError, InvalidOperation, ZeroDivisionError) as exc:
             raise OKXMarketDataError(f"Invalid OKX derivatives data: {exc}") from exc
 
+    def fetch_historical_open_interest(
+        self, symbol: str, *, period: str = "1H", limit: int = 100
+    ) -> list[dict[str, float | int]]:
+        """Fetch public historical OI observations and return them chronologically."""
+        if period not in {"5m", "15m", "30m", "1H", "2H", "4H"}:
+            raise ValueError("unsupported OKX open-interest period")
+        if not 2 <= limit <= 100:
+            raise ValueError("limit must be between 2 and 100")
+        inst_id = self._instrument_id(symbol)
+        payload = self._get_json(
+            "/api/v5/rubik/stat/contracts/open-interest-history",
+            {"instId": inst_id, "period": period, "limit": str(limit)},
+        )
+        rows = payload.get("data")
+        if not isinstance(rows, list) or len(rows) < 2:
+            raise OKXMarketDataError("Insufficient historical open-interest observations")
+        parsed = []
+        timestamps = set()
+        try:
+            for row in rows:
+                if isinstance(row, list) and len(row) >= 3:
+                    ts = int(row[0])
+                    oi = Decimal(str(row[2]))
+                elif isinstance(row, dict):
+                    ts = int(row["ts"])
+                    oi = Decimal(str(row.get("oiCcy", row.get("oi"))))
+                else:
+                    raise ValueError("unsupported historical open-interest row shape")
+                if ts <= 0 or not oi.is_finite() or oi <= 0:
+                    raise ValueError("invalid historical open-interest row")
+                if ts in timestamps:
+                    raise ValueError("duplicate historical open-interest timestamp")
+                timestamps.add(ts)
+                oi_float = float(oi)
+                if not isfinite(oi_float):
+                    raise ValueError("historical open-interest value overflow")
+                parsed.append({"timestamp_ms": ts, "open_interest": oi_float})
+        except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+            raise OKXMarketDataError(f"Invalid historical open-interest data: {exc}") from exc
+        return sorted(parsed, key=lambda item: item["timestamp_ms"])
+
+    def fetch_open_interest_change(
+        self, symbol: str, *, period: str = "1H", limit: int = 24
+    ) -> dict[str, float | int]:
+        """Return OI percentage change across the fetched historical window."""
+        rows = self.fetch_historical_open_interest(symbol, period=period, limit=limit)
+        first, last = rows[0], rows[-1]
+        change_pct = (last["open_interest"] / first["open_interest"] - 1.0) * 100.0
+        return {
+            "open_interest_change_pct": change_pct,
+            "open_interest_window_start_ms": first["timestamp_ms"],
+            "open_interest_window_end_ms": last["timestamp_ms"],
+            "open_interest_observations": len(rows),
+        }
+
+    def fetch_funding_rate_history(self, symbol: str, *, limit: int = 100) -> dict[str, float]:
+        """Return realized funding rates keyed by UTC ISO timestamp for backtests."""
+        if not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        inst_id = self._instrument_id(symbol)
+        payload = self._get_json(
+            "/api/v5/public/funding-rate-history",
+            {"instId": inst_id, "limit": str(limit)},
+        )
+        rows = payload.get("data")
+        if not isinstance(rows, list):
+            raise OKXMarketDataError("Funding history response is missing data")
+        rates: dict[str, float] = {}
+        try:
+            for row in rows:
+                ts = int(row["fundingTime"])
+                rate = Decimal(str(row.get("realizedRate", row.get("fundingRate"))))
+                if ts <= 0 or not rate.is_finite():
+                    raise ValueError("invalid funding history row")
+                timestamp = datetime.fromtimestamp(ts / 1000, tz=UTC).isoformat()
+                if timestamp in rates:
+                    raise ValueError("duplicate funding history timestamp")
+                rates[timestamp] = float(rate)
+        except (KeyError, ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            raise OKXMarketDataError(f"Invalid funding history data: {exc}") from exc
+        return rates
+
+    def fetch_position_tiers(
+        self, symbol: str, *, td_mode: str = "isolated"
+    ) -> list[dict[str, float | int | str]]:
+        """Fetch public OKX maintenance/initial-margin tiers for a linear swap."""
+        if td_mode not in {"cross", "isolated"}:
+            raise ValueError("td_mode must be cross or isolated")
+        inst_id = self._instrument_id(symbol)
+        family = inst_id.removesuffix("-SWAP")
+        payload = self._get_json(
+            "/api/v5/public/position-tiers",
+            {"instType": "SWAP", "tdMode": td_mode, "instFamily": family},
+        )
+        rows = payload.get("data")
+        if not isinstance(rows, list) or not rows:
+            raise OKXMarketDataError("OKX returned no position risk tiers")
+        parsed = []
+        try:
+            for row in rows:
+                parsed.append(
+                    {
+                        "tier": int(row["tier"]),
+                        "min_size": float(Decimal(str(row.get("minSz", "0")))),
+                        "max_size": float(Decimal(str(row["maxSz"]))),
+                        "maintenance_margin_rate": float(Decimal(str(row["mmr"]))),
+                        "initial_margin_rate": float(Decimal(str(row["imr"]))),
+                        "max_leverage": float(Decimal(str(row["maxLever"]))),
+                        "instrument_family": str(row.get("instFamily") or family),
+                        "source": "okx_public_position_tiers",
+                    }
+                )
+        except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+            raise OKXMarketDataError(f"Invalid OKX position tier data: {exc}") from exc
+        if any(
+            not all(
+                isinstance(row[key], (int, float))
+                for key in (
+                    "min_size",
+                    "max_size",
+                    "maintenance_margin_rate",
+                    "initial_margin_rate",
+                    "max_leverage",
+                )
+            )
+            or row["min_size"] < 0
+            or row["max_size"] <= row["min_size"]
+            or not 0 < row["maintenance_margin_rate"] < 1
+            or not 0 < row["initial_margin_rate"] < 1
+            or row["max_leverage"] <= 0
+            for row in parsed
+        ):
+            raise OKXMarketDataError("OKX position tiers contain invalid risk bounds")
+        return sorted(parsed, key=lambda row: row["min_size"])
+
+    def fetch_contract_value(self, symbol: str) -> float:
+        """Return OKX contract value in base-asset units, never account data."""
+        inst_id = self._instrument_id(symbol)
+        payload = self._get_json(
+            "/api/v5/public/instruments",
+            {"instType": "SWAP", "instId": inst_id},
+        )
+        rows = payload.get("data")
+        if not isinstance(rows, list) or not rows:
+            raise OKXMarketDataError("OKX instrument metadata unavailable")
+        try:
+            value = Decimal(str(rows[0]["ctVal"]))
+            if not value.is_finite() or value <= 0:
+                raise ValueError("invalid contract value")
+            return float(value)
+        except (KeyError, ValueError, TypeError, InvalidOperation) as exc:
+            raise OKXMarketDataError(f"Invalid OKX contract metadata: {exc}") from exc
+
+    def fetch_available_symbols(self) -> list[str]:
+        """List live USDT-settled linear perpetual swaps from public OKX metadata."""
+        payload = self._get_json("/api/v5/public/instruments", {"instType": "SWAP"})
+        rows = payload.get("data")
+        if not isinstance(rows, list):
+            raise OKXMarketDataError("OKX instrument list is missing")
+        symbols = set()
+        for row in rows:
+            inst_id = str(row.get("instId", ""))
+            if (
+                row.get("state") == "live"
+                and row.get("settleCcy") == "USDT"
+                and inst_id.endswith("-USDT-SWAP")
+            ):
+                base = inst_id.removesuffix("-USDT-SWAP")
+                if re.fullmatch(r"[A-Z0-9]{2,20}", base):
+                    symbols.add(f"{base}USDT")
+        if not symbols:
+            raise OKXMarketDataError("OKX returned no live USDT linear perpetual symbols")
+        return sorted(symbols)
+
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
         instrument_id = self._instrument_id(symbol)
         if timeframe not in _INTERVALS:
             raise ValueError(f"Unsupported timeframe: {timeframe}")
-        if not 1 <= limit <= 300:
-            raise ValueError("limit must be between 1 and 300")
+        if not 1 <= limit <= 1440:
+            raise ValueError("limit must be between 1 and 1440")
 
-        payload = self._get_json(
-            "/api/v5/market/candles",
-            {"instId": instrument_id, "bar": _INTERVALS[timeframe], "limit": str(limit)},
-        )
-        rows = payload.get("data")
-        if not isinstance(rows, list):
-            raise OKXMarketDataError("OKX candle response is missing data")
-
-        candles: list[OHLCV] = []
+        page_size = min(300, limit)
+        collected: dict[int, OHLCV] = {}
+        after: str | None = None
+        seen_cursors: set[str] = set()
         try:
-            for row in rows:
-                if not isinstance(row, list) or len(row) < 9:
-                    raise OKXMarketDataError("Malformed OKX candle row")
-                # Ignore the currently-forming candle; only confirmed candles reach agents.
-                if str(row[8]) != "1":
-                    continue
-                timestamp = datetime.fromtimestamp(int(row[0]) / 1000, tz=UTC)
-                prices = [Decimal(str(value)) for value in row[1:5]]
-                volume = Decimal(str(row[6]))
-                if any(not value.is_finite() or value <= 0 for value in prices):
-                    raise OKXMarketDataError("OKX returned invalid OHLC prices")
-                if not volume.is_finite() or volume < 0:
-                    raise OKXMarketDataError("OKX returned invalid volume")
-                open_price, high, low, close = prices
-                if high < max(open_price, close, low) or low > min(open_price, close, high):
-                    raise OKXMarketDataError("OKX returned inconsistent OHLC values")
-                candles.append(
-                    OHLCV(
+            while len(collected) < limit:
+                request_limit = min(page_size, limit - len(collected))
+                params = {
+                    "instId": instrument_id,
+                    "bar": _INTERVALS[timeframe],
+                    "limit": str(request_limit),
+                }
+                if after is not None:
+                    params["after"] = after
+                payload = self._get_json("/api/v5/market/candles", params)
+                rows = payload.get("data")
+                if not isinstance(rows, list):
+                    raise OKXMarketDataError("OKX candle response is missing data")
+                if not rows:
+                    break
+
+                page_timestamps = []
+                for row in rows:
+                    if not isinstance(row, list) or len(row) < 9:
+                        raise OKXMarketDataError("Malformed OKX candle row")
+                    timestamp_ms = int(row[0])
+                    page_timestamps.append(timestamp_ms)
+                    # Ignore currently-forming candles; only confirmed rows are returned.
+                    if str(row[8]) != "1":
+                        continue
+                    timestamp = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
+                    prices = [Decimal(str(value)) for value in row[1:5]]
+                    volume = Decimal(str(row[6]))
+                    if any(not value.is_finite() or value <= 0 for value in prices):
+                        raise OKXMarketDataError("OKX returned invalid OHLC prices")
+                    if not volume.is_finite() or volume < 0:
+                        raise OKXMarketDataError("OKX returned invalid volume")
+                    open_price, high, low, close = prices
+                    if high < max(open_price, close, low) or low > min(open_price, close, high):
+                        raise OKXMarketDataError("OKX returned inconsistent OHLC values")
+                    collected[timestamp_ms] = OHLCV(
                         timestamp=timestamp,
                         open=open_price,
                         high=high,
@@ -223,8 +505,15 @@ class OKXMarketDataProvider(MarketDataProvider):
                         timeframe=timeframe,
                         source=self.name,
                     )
-                )
+
+                oldest_timestamp = min(page_timestamps)
+                next_cursor = str(oldest_timestamp)
+                if len(rows) < request_limit or next_cursor in seen_cursors:
+                    break
+                seen_cursors.add(next_cursor)
+                after = next_cursor
         except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
             raise OKXMarketDataError(f"Invalid OKX candle data: {exc}") from exc
 
-        return sorted(candles, key=lambda candle: candle.timestamp)
+        candles = sorted(collected.values(), key=lambda candle: candle.timestamp)
+        return candles[-limit:]

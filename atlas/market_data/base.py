@@ -43,9 +43,7 @@ class MarketDataProvider(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def fetch_ohlcv(
-        self, symbol: str, timeframe: str, limit: int = 200
-    ) -> list[OHLCV]:
+    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
         raise NotImplementedError
 
     def health(self) -> dict[str, Any]:
