@@ -2110,6 +2110,26 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(503,{'status':'unavailable','symbol':sym,'provider':'same-venue-required',
                     'tiers':[],'error':str(exc)[:220],'read_only':True})
             return
+        if u.path=='/api/market-context':
+            # Market identity is validated independently from display currency.
+            # This endpoint describes capabilities only; it does not fetch data
+            # or enable trading for a market whose data routes are not integrated.
+            try:
+                from atlas.market_data.market_context import MarketContext
+                mode=str(q.get('mode',['FUTURES_USDT'])[0]).strip().upper()
+                default_symbol='BTCIRT' if mode=='SPOT_IRT' else 'BTCUSDT'
+                symbol=str(q.get('symbol',[default_symbol])[0])
+                context=MarketContext.create(mode,symbol)
+                payload=context.as_dict()
+                payload.update({'status':'validated','read_only':True,
+                    'data_route_status': 'futures_integrated' if mode=='FUTURES_USDT' else 'spot_route_not_integrated',
+                    'trading_enabled':False})
+                self.send_json(200,payload)
+            except ValueError as exc:
+                self.send_json(400,{'status':'invalid','error':str(exc),'read_only':True,'trading_enabled':False})
+            except Exception as exc:
+                self.send_json(500,{'status':'error','error':type(exc).__name__,'read_only':True,'trading_enabled':False})
+            return
         if u.path=='/api/fx-rate':
             try:
                 from atlas.market_data.iran_fx import fetch_iran_fx
