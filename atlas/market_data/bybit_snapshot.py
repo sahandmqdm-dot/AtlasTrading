@@ -56,6 +56,7 @@ class BybitSnapshotAssembler:
                 source=str(row["source"]),
                 initial_margin_rate=Decimal(str(row["initial_margin_rate"])),
                 maintenance_margin_deduction=Decimal(str(row["maintenance_margin_deduction"])),
+                maintenance_margin_deduction_verified=bool(row.get("maintenance_margin_deduction_verified", True)),
             )
             for row in raw_tiers
         )
@@ -73,6 +74,7 @@ class BybitSnapshotAssembler:
             open_interest=Decimal(str(metrics["open_interest"])),
             risk_tiers=risk_tiers,
             risk_tiers_fetched_at=tiers_fetched_at,
+            received_at=datetime.now(UTC),
         )
         interval_seconds = {
             "1m": 60, "3m": 180, "5m": 300, "15m": 900,

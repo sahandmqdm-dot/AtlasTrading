@@ -24,6 +24,7 @@ class FuturesRiskTier:
     source: str
     initial_margin_rate: Decimal | None = None
     maintenance_margin_deduction: Decimal = Decimal("0")
+    maintenance_margin_deduction_verified: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,9 @@ class FuturesSnapshot:
     open_interest: Decimal
     risk_tiers: tuple[FuturesRiskTier, ...] = ()
     risk_tiers_fetched_at: datetime | None = None
+    # Time Atlas finished receiving the complete provider bundle. None is
+    # retained for legacy fixtures; production assemblers always populate it.
+    received_at: datetime | None = None
 
 
 class FuturesSnapshotError(ValueError):
@@ -75,6 +79,14 @@ class FuturesSnapshotGate:
         if not provider or not symbol or not contract_id:
             raise FuturesSnapshotError("provider, symbol and contract_id are required")
         observed = self._utc(snapshot.observed_at, "observed_at")
+        if snapshot.received_at is not None:
+            received = self._utc(snapshot.received_at, "received_at")
+            receive_age = (now - received).total_seconds()
+            source_to_receive = (received - observed).total_seconds()
+            if receive_age < -5 or receive_age > self.max_snapshot_age_seconds:
+                raise FuturesSnapshotError(f"snapshot receive time stale or future-dated: age={receive_age:.1f}s")
+            if source_to_receive < -5:
+                raise FuturesSnapshotError("snapshot receive time precedes source observation")
         age = (now - observed).total_seconds()
         if age < -5 or age > self.max_snapshot_age_seconds:
             raise FuturesSnapshotError(f"snapshot stale or future-dated: age={age:.1f}s")
@@ -164,6 +176,8 @@ class FuturesSnapshotGate:
                 raise FuturesSnapshotError("invalid leverage or missing tier source")
             if tier.maintenance_margin_deduction < 0:
                 raise FuturesSnapshotError("maintenance-margin deduction cannot be negative")
+            if not isinstance(tier.maintenance_margin_deduction_verified, bool):
+                raise FuturesSnapshotError("maintenance-margin deduction verification flag must be boolean")
             if tier.initial_margin_rate is not None and not Decimal("0") < tier.initial_margin_rate <= Decimal("1"):
                 raise FuturesSnapshotError("invalid initial margin rate")
             if previous_max is not None and tier.min_notional < previous_max:
@@ -233,4 +247,92 @@ class MultiTimeframeSnapshotGate:
             contract_id=next(iter(contracts)),
             snapshots=ordered,
             captured_at=max(observed),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class FuturesSnapshotRouteResult:
+    """One validated, indivisible provider snapshot plus failover diagnostics."""
+
+    snapshot: FuturesSnapshot
+    routed_at: datetime
+    attempts: tuple[str, ...] = ()
+
+
+class FuturesSnapshotRouterError(RuntimeError):
+    """No provider produced a complete, validated futures risk snapshot."""
+
+
+class FuturesSnapshotRouter:
+    """Fail over whole snapshots; never combine fields across exchanges.
+
+    Assemblers must expose ``provider.name`` and ``fetch(symbol, timeframe, limit)``.
+    The router intentionally validates a complete snapshot before accepting it.
+    """
+
+    def __init__(
+        self,
+        assemblers,
+        *,
+        snapshot_gate: FuturesSnapshotGate | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self.assemblers = tuple(assemblers)
+        if not self.assemblers:
+            raise ValueError("At least one snapshot assembler is required")
+        names = []
+        for assembler in self.assemblers:
+            provider = getattr(assembler, "provider", None)
+            name = str(getattr(provider, "name", "")).strip().lower()
+            if not name or not callable(getattr(assembler, "fetch", None)):
+                raise ValueError("Each assembler must expose provider.name and fetch()")
+            names.append(name)
+        if len(names) != len(set(names)):
+            raise ValueError("Snapshot assembler provider names must be unique")
+        self.snapshot_gate = snapshot_gate
+        self.clock = clock or (lambda: datetime.now(UTC))
+
+    @staticmethod
+    def _canonical(value: str) -> str:
+        return str(value).strip().upper().replace("/", "").replace("-", "").removesuffix("SWAP")
+
+    def fetch(self, symbol: str, timeframe: str, limit: int = 200) -> FuturesSnapshotRouteResult:
+        if not symbol.strip() or not timeframe:
+            raise ValueError("symbol and timeframe are required")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
+            raise ValueError("limit must be an integer from 1 to 1000")
+        expected = self._canonical(symbol)
+        import re
+        match = re.fullmatch(r"([1-9][0-9]*)(m|h|d|w)", timeframe.strip().lower())
+        interval_seconds = (
+            int(match.group(1)) * {"m": 60, "h": 3600, "d": 86400, "w": 604800}[match.group(2)]
+            if match else 0
+        )
+        gate = self.snapshot_gate or FuturesSnapshotGate(
+            max_snapshot_age_seconds=30,
+            max_candle_age_seconds=max(120, interval_seconds * 2),
+            clock=self.clock,
+        )
+        errors: list[str] = []
+        for assembler in self.assemblers:
+            name = str(assembler.provider.name).strip().lower()
+            try:
+                candidate = assembler.fetch(symbol, timeframe, limit)
+                validated = gate.validate(candidate)
+                if validated.provider.strip().lower() != name:
+                    raise FuturesSnapshotError("snapshot provider does not match assembler")
+                if self._canonical(validated.symbol) != expected:
+                    raise FuturesSnapshotError("snapshot symbol does not match request")
+                if self._canonical(validated.contract_id) != expected:
+                    raise FuturesSnapshotError("snapshot contract identity does not match request")
+                if any(c.timeframe != timeframe for c in validated.candles):
+                    raise FuturesSnapshotError("snapshot timeframe does not match request")
+                return FuturesSnapshotRouteResult(
+                    snapshot=validated, routed_at=gate._utc(self.clock(), "clock"),
+                    attempts=tuple(errors),
+                )
+            except Exception as exc:
+                errors.append(f"{name}: {type(exc).__name__}: {str(exc)[:240]}")
+        raise FuturesSnapshotRouterError(
+            "No coherent futures risk snapshot: " + " | ".join(errors)
         )

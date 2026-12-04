@@ -92,8 +92,8 @@ def test_api_error_fails_closed():
 def test_derivatives_metrics_normalize_funding_depth_and_liquidations():
     provider = OKXMarketDataProvider()
     payloads = {
-        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001"}]},
-        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050"}]},
+        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001", "ts": "1735689600000"}]},
+        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050", "ts": "1735689600000"}]},
         "/api/v5/market/books": {
             "data": [{"bids": [["100", "10"]], "asks": [["101", "4.95049504950495"]]}],
         },
@@ -239,8 +239,8 @@ def test_okx_funding_history_rejects_duplicate_settlement_timestamps():
 def test_okx_derivatives_metrics_rejects_crossed_order_book():
     provider = OKXMarketDataProvider()
     payloads = {
-        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001"}]},
-        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050"}]},
+        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001", "ts": "1735689600000"}]},
+        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050", "ts": "1735689600000"}]},
         "/api/v5/market/books": {"data": [{"bids": [["100", "10"]], "asks": [["99", "5"]]}]},
         "/api/v5/public/liquidation-orders": {"data": []},
     }
@@ -252,8 +252,8 @@ def test_okx_derivatives_metrics_rejects_crossed_order_book():
 def test_okx_derivatives_metrics_rejects_nonfinite_depth():
     provider = OKXMarketDataProvider()
     payloads = {
-        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001"}]},
-        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050"}]},
+        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001", "ts": "1735689600000"}]},
+        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050", "ts": "1735689600000"}]},
         "/api/v5/market/books": {"data": [{"bids": [["NaN", "10"]], "asks": [["101", "5"]]}]},
         "/api/v5/public/liquidation-orders": {"data": []},
     }
@@ -281,8 +281,8 @@ def test_okx_historical_open_interest_rejects_duplicate_timestamps():
 def test_okx_derivatives_metrics_rejects_negative_liquidation_size():
     provider = OKXMarketDataProvider()
     payloads = {
-        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001"}]},
-        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050"}]},
+        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001", "ts": "1735689600000"}]},
+        "/api/v5/public/open-interest": {"data": [{"oiCcy": "100.5", "oi": "10050", "ts": "1735689600000"}]},
         "/api/v5/market/books": {
             "data": [{"bids": [["100", "10"]], "asks": [["101", "5"]]}],
         },

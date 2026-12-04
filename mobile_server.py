@@ -546,6 +546,7 @@ async function loadAgentEngine(){
   $('agentAdjudicator').textContent='Final adjudicator: '+(a.side||'HOLD')+' · '+(a.status||'UNKNOWN')+' · score '+fmt(a.confidence_score,3)+'\\nConsensus: '+(d.consensus?.side||'HOLD')+' · '+fmt(d.consensus?.score,3)+' · veto='+Boolean(d.consensus?.veto)+'\\nAlignment: '+(r.alignment_status||'—')+' · Risk: '+(r.risk_status||'—')+' · Strategy: '+(r.strategy_status||'—')+' · Entry authorization: '+(r.entry_authorization||'WAIT')+'\\n'+(a.reasoning||[]).join(' | ');
   const sf=d.sentiment_feed||{},lf=d.liquidation_feed||{};
   $('agentAdjudicator').textContent += '\nCHIEF INTELLIGENCE: '+(chief.recommendation||'NO_TRADE')+' · '+(chief.status||'NOT_EVALUATED')+' · evidence '+fmt(chief.evidence_strength_score,3)+' · authorization '+(chief.execution_authorization||'NONE')+'\nChief risk snapshot: '+(chief.risk_report_status||'UNAVAILABLE')+' · verified mark '+Boolean(chief.mark_snapshot_verified)+'\nChief blockers: '+((chief.blockers||[]).join(' | ')||'none')+'\nFutures Mark/Tier gate: '+(fg.status||'UNKNOWN')+' · '+(fg.provider||'—')+' · tiers '+(fg.risk_tier_count??0)+'\nSentiment: '+(sf.status||'UNKNOWN')+' · '+(sf.scope||'—')+' · '+(sf.classification||'—')+'\nLiquidations: '+(lf.status||'UNKNOWN')+' · '+(lf.event_count??0)+' events / '+(lf.window_seconds??0)+'s · '+(lf.reason||'')+'\nPaper lifecycle: '+(pe.status||'UNKNOWN')+' · '+(pe.action||'NO_ACTION')+' · open '+(pe.open_position_count??0)+'\n'+(pe.reason||'')+'\nFleet manager: '+((d.fleet_management||{}).status||'UNKNOWN')+' · eligible '+((d.fleet_management||{}).eligible_bot_count??0)+' · '+((d.fleet_management||{}).reason||'');
+  $('agentAdjudicator').textContent += '\nSnapshot provenance: '+(fg.contract_id||sym)+' · Mark '+fmt(fg.mark_price,6)+' · age '+(fg.mark_age_seconds==null?'—':fmt(fg.mark_age_seconds,2)+'s')+' · Index '+fmt(fg.index_price,6)+' · tiers '+(fg.risk_tier_count??0)+' · '+(fg.risk_tier_source||[]).join(', ')+'\nTier deductions: '+(fg.risk_tier_deduction_verified===false?(fa?'کسورات MMR منتشرنشده؛ مقدار صفر صرفاً فرض محافظه‌کارانه است':'MMR deduction unpublished; zero is a conservative assumption'):(fa?'کسورات تأییدشده':'MMR deductions verified'))+'\nSnapshot failover: '+((fg.snapshot_failover_attempts||[]).join(' | ')||'none');
   const audit=d.audit||{}, specialists=d.specialists||[], longVotes=Number(r.long_votes||0), shortVotes=Number(r.short_votes||0), holdVotes=Number(r.hold_votes||0);
   const failed=(audit.failed_specialists||[]).length, total=Number(audit.specialist_count||specialists.length);
   $('imEvidence').textContent=q.allowed?'DATA CHECK PASS':'DATA BLOCKED'; $('imEvidence').className='value '+(q.allowed?'good':'bad');
@@ -1319,32 +1320,56 @@ def _ordered_futures_provider_names(preference=None):
 
 
 def fetch_futures_ohlcv(sym, timeframe, limit):
-    """Try configured public linear-futures providers without crossing market types."""
-    errors = {}
+    """Fetch validated, completed linear-futures candles through the shared router.
+
+    This is intentionally a single-provider batch: no cross-exchange candle
+    stitching, Spot fallback, or unvalidated direct-provider bypass.
+    """
+    from atlas.market_data.bitget import BitgetMarketDataProvider
+    from atlas.market_data.bybit import BybitMarketDataProvider
+    from atlas.market_data.okx import OKXMarketDataProvider
+    from atlas.market_data.router import FuturesOHLCVRouter
+
+    normalized_symbol = str(sym).strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{5,24}USDT", normalized_symbol):
+        raise ValueError("Only USDT linear-perpetual symbols are supported")
+    if timeframe not in {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d", "1w"}:
+        raise ValueError("Unsupported futures timeframe")
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 1000:
+        raise ValueError("limit must be an integer between 1 and 1000")
+
     providers = []
-    # User-selected first provider; remaining providers stay as failover.
-    # All adapters remain public/read-only and restricted to linear futures.
+    errors = {}
+    constructors = {
+        "bitget": lambda: BitgetMarketDataProvider(timeout_seconds=5),
+        "okx": lambda: OKXMarketDataProvider(timeout_seconds=7),
+        "bybit": lambda: BybitMarketDataProvider(market_type="linear", timeout_seconds=5),
+    }
     for name in _ordered_futures_provider_names():
         try:
-            if name == "bitget":
-                from atlas.market_data.bitget import BitgetMarketDataProvider
-                providers.append(("Bitget USDT Futures", BitgetMarketDataProvider(timeout_seconds=5)))
-            elif name == "okx":
-                from atlas.market_data.okx import OKXMarketDataProvider
-                providers.append(("OKX Linear", OKXMarketDataProvider(timeout_seconds=7)))
-            else:
-                providers.append(("Bybit Linear", bybit()))
+            providers.append(constructors[name]())
         except Exception as exc:
-            errors[f"{name}_init"] = str(exc)
-    for name, provider in providers:
-        try:
-            rows = provider.fetch_ohlcv(sym, timeframe, limit)
-            if len(rows) < min(limit, 55 if timeframe in ("15m", "1h", "4h") else 2):
-                raise ValueError(f"{name} returned insufficient candles")
-            return rows, name
-        except Exception as exc:
-            errors[name] = str(exc)
-    raise RuntimeError(json.dumps(errors, ensure_ascii=False))
+            errors[f"{name}_init"] = f"{type(exc).__name__}: {exc}"
+
+    if not providers:
+        raise RuntimeError(json.dumps(errors or {"providers": "none initialized"}, ensure_ascii=False))
+
+    min_candles = min(limit, 55 if timeframe in {"15m", "1h", "4h"} else 2)
+    router = FuturesOHLCVRouter(providers, max_age_seconds=120)
+    try:
+        routed = router.fetch_futures_ohlcv(
+            normalized_symbol, timeframe, limit, min_candles=min_candles
+        )
+    except Exception as exc:
+        errors["routing"] = f"{type(exc).__name__}: {exc}"
+        raise RuntimeError(json.dumps(errors, ensure_ascii=False)) from exc
+
+    display_names = {
+        "bitget": "Bitget USDT Futures",
+        "okx": "OKX Linear",
+        "bybit": "Bybit Linear",
+    }
+    return list(routed.candles), display_names.get(routed.provider, routed.provider)
 
 
 def ema(values, period):
@@ -2076,7 +2101,7 @@ class Handler(BaseHTTPRequestHandler):
                     "live_trading_enabled": False,
                 })
             return
-        if u.path=='/api/health': self.send_json(200,{'status':'online','runtime':'android-termux','dry_run':True,'live_trading_enabled':False,'mode':'read-only/paper','provider':'Bitget USDT Futures primary for market and same-venue risk tiers; OKX/Bybit only when their own Mark Price is selected','cache_ttl_seconds':CACHE_TTL,'order_execution_routes':False,'paper_simulation':True,'api_authentication':('basic authentication required for dashboard and data APIs' if self._lan_access_required() else 'not required; loopback-only binding'),'lan_auth_configured':(len(os.environ.get('ATLAS_LAN_USERNAME',''))>=3 and len(os.environ.get('ATLAS_LAN_PASSWORD',''))>=20),'bind_host':HOST,'port':PORT,'timestamp':int(time.time())}); return
+        if u.path=='/api/health': self.send_json(200,{'status':'online','runtime':'android-termux','dry_run':True,'live_trading_enabled':False,'mode':'read-only/paper','provider':'Provider-specific futures routing (Bybit/Bitget/OKX); risk snapshots require same-venue Mark/Index/Funding/OI/risk tiers and fail closed','cache_ttl_seconds':CACHE_TTL,'order_execution_routes':False,'paper_simulation':True,'api_authentication':('basic authentication required for dashboard and data APIs' if self._lan_access_required() else 'not required; loopback-only binding'),'lan_auth_configured':(len(os.environ.get('ATLAS_LAN_USERNAME',''))>=3 and len(os.environ.get('ATLAS_LAN_PASSWORD',''))>=20),'bind_host':HOST,'port':PORT,'timestamp':int(time.time())}); return
         if u.path=='/api/risk-tiers':
             sym=str(q.get('symbol',['BTCUSDT'])[0]).strip().upper().replace('/','')
             if not re.fullmatch(r'[A-Z0-9]{2,25}USDT',sym):
@@ -2345,10 +2370,10 @@ class Handler(BaseHTTPRequestHandler):
                 # Other venues remain OHLCV-only research fallbacks until their
                 # corresponding risk metadata is independently validated.
                 bybit_provider = BybitMarketDataProvider(market_type='linear', timeout_seconds=7)
+                bitget_provider = BitgetMarketDataProvider(timeout_seconds=8)
+                okx_provider = OKXMarketDataProvider(timeout_seconds=8)
                 router = FuturesOHLCVRouter([
-                    bybit_provider,
-                    BitgetMarketDataProvider(timeout_seconds=8),
-                    OKXMarketDataProvider(timeout_seconds=8),
+                    bybit_provider, bitget_provider, okx_provider,
                 ], max_age_seconds=120)
                 routed = router.fetch_futures_ohlcv(sym, tf, 120)
                 stage_timings['ohlcv_routing_ms'] = round((time.monotonic() - request_started) * 1000, 2)
@@ -2361,10 +2386,6 @@ class Handler(BaseHTTPRequestHandler):
                 if verified_provider is None:
                     raise ValueError('Selected provider has no verified linear-futures descriptor')
                 from atlas.analysis.engine import analyze_candles as analyze_agent_candles
-                from atlas.market_data.snapshot import (
-                    FuturesRiskTier, FuturesSnapshot, FuturesSnapshotGate,
-                )
-                timeframe_seconds = {'5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1d': 86400}[tf]
                 market_metrics = {}
                 raw_risk_tiers = []
                 risk_tiers_fetched_at = None
@@ -2385,94 +2406,103 @@ class Handler(BaseHTTPRequestHandler):
                     'status': 'UNAVAILABLE', 'source': 'bybit_all_liquidation_websocket',
                     'window_seconds': 900, 'reason': 'not_started',
                 }
-                if routed.provider == 'bybit':
-                    try:
-                        mark = bybit_provider.fetch_mark_price(sym)
-                        mark_ts = datetime.fromisoformat(str(mark['timestamp']))
-                        mark_value = float(mark['mark_price'])
-                        mark_age = (datetime.now(UTC) - mark_ts).total_seconds()
-                        if mark.get('symbol') != sym or mark.get('source') != 'bybit':
-                            raise ValueError('Mark Price symbol/provider provenance mismatch')
-                        if not math.isfinite(mark_value) or mark_value <= 0 or mark_age < -5 or mark_age > 30:
-                            raise ValueError('Mark Price is non-positive, stale or future-dated')
-                        # Keep a verified fresh Mark Price for monitoring existing
-                        # paper positions even if derivatives/tier retrieval fails.
-                        mark_price_value = mark_value
-                        mark_timestamp_value = mark_ts
-                        futures_risk_provenance.update({
-                            'mark_price_valid': True, 'mark_price': mark_value,
-                            'mark_timestamp': mark_ts.isoformat(),
-                        })
-                        derivatives = bybit_provider.fetch_current_derivatives_metrics(sym)
-                        derivatives_ts = datetime.fromisoformat(str(derivatives['timestamp']))
-                        if derivatives.get('symbol') != sym or derivatives.get('source') != 'bybit':
-                            raise ValueError('Derivatives symbol/provider provenance mismatch')
-                        if abs((mark_ts - derivatives_ts).total_seconds()) > 10:
-                            raise ValueError('Mark and derivatives timestamps diverge by more than 10 seconds')
-                        raw_tiers = bybit_provider.fetch_position_tiers(sym)
-                        raw_risk_tiers = list(raw_tiers)
-                        risk_tiers_fetched_at = datetime.now(UTC)
-                        risk_tiers = tuple(FuturesRiskTier(
-                            tier=int(row['tier']),
-                            min_notional=Decimal(str(row['min_notional'])),
-                            max_notional=Decimal(str(row['max_notional'])),
-                            maintenance_margin_rate=Decimal(str(row['maintenance_margin_rate'])),
-                            max_leverage=Decimal(str(row['max_leverage'])),
-                            source=str(row['source']),
-                            initial_margin_rate=Decimal(str(row['initial_margin_rate'])),
-                            maintenance_margin_deduction=Decimal(str(row['maintenance_margin_deduction'])),
-                        ) for row in raw_tiers)
-                        if not risk_tiers:
-                            raise ValueError('No exchange-published risk tiers returned')
-                        snapshot = FuturesSnapshot(
-                            provider='bybit', symbol=sym, contract_id=sym,
-                            observed_at=min(mark_ts, derivatives_ts),
-                            candles=tuple(candles),
-                            mark_price=Decimal(str(mark['mark_price'])),
-                            index_price=Decimal(str(mark['index_price'])),
-                            funding_rate=Decimal(str(derivatives['funding_rate'])),
-                            open_interest=Decimal(str(derivatives['open_interest'])),
-                            risk_tiers=risk_tiers,
-                            risk_tiers_fetched_at=risk_tiers_fetched_at,
-                        )
-                        FuturesSnapshotGate(
-                            max_snapshot_age_seconds=30,
-                            max_candle_age_seconds=max(120, timeframe_seconds * 2),
-                        ).validate(snapshot)
-                        futures_risk_validated = True
-                        mark_price = mark_price_value
-                        index_price = float(mark['index_price'])
-                        market_metrics.update({
-                            'mark_price': mark_price,
-                            'index_price': index_price,
-                            'mark_index_basis_pct': (mark_price / index_price - 1.0) * 100.0,
-                            'funding_rate': float(derivatives['funding_rate']),
-                            'open_interest': float(derivatives['open_interest']),
-                        })
-                        futures_risk_provenance = {
-                            'status': 'PASS', 'provider': 'bybit',
-                            'mark_price_valid': True, 'mark_price': mark_price,
-                            'index_price': index_price,
-                            'mark_timestamp': mark_ts.isoformat(),
-                            'derivatives_timestamp': derivatives_ts.isoformat(),
-                            'risk_tier_count': len(risk_tiers),
-                            'risk_tier_source': 'bybit_public_risk_limit',
-                        }
-                        # Historical OI delta is separate from the current OI
-                        # snapshot; if the public history is incomplete, the
-                        # specialist remains HOLD rather than receiving a guess.
+                timeframe_seconds = {
+                    '1m': 60, '3m': 180, '5m': 300, '15m': 900,
+                    '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400,
+                    '6h': 21600, '12h': 43200, '1d': 86400, '1w': 604800,
+                }.get(tf)
+                if timeframe_seconds is None:
+                    raise ValueError(f'Unsupported risk snapshot timeframe: {tf}')
+                try:
+                    from atlas.market_data.bybit_snapshot import BybitSnapshotAssembler
+                    from atlas.market_data.provider_snapshot import (
+                        BitgetSnapshotAssembler, OKXSnapshotAssembler,
+                    )
+                    from atlas.market_data.snapshot import FuturesSnapshotRouter
+
+                    # Snapshot venue is pinned to the OHLCV MTF provider. A failed
+                    # risk snapshot blocks risk; it never silently switches venues.
+                    assemblers = {
+                        'bybit': BybitSnapshotAssembler(bybit_provider),
+                        'bitget': BitgetSnapshotAssembler(bitget_provider),
+                        'okx': OKXSnapshotAssembler(okx_provider),
+                    }
+                    assembler = assemblers.get(routed.provider)
+                    if assembler is None:
+                        raise ValueError(f'No verified snapshot assembler for {routed.provider}')
+                    snapshot_route = FuturesSnapshotRouter([assembler]).fetch(sym, tf, 120)
+                    snapshot = snapshot_route.snapshot
+                    mark_ts = snapshot.observed_at
+                    mark_value = float(snapshot.mark_price)
+                    mark_age = (datetime.now(UTC) - mark_ts).total_seconds()
+                    if snapshot.symbol != sym or snapshot.provider != routed.provider:
+                        raise ValueError('Snapshot symbol/provider provenance mismatch')
+                    if snapshot.contract_id != sym:
+                        raise ValueError('Snapshot contract identity mismatch')
+                    if not math.isfinite(mark_value) or mark_value <= 0 or mark_age < -5 or mark_age > 30:
+                        raise ValueError('Mark Price is non-positive, stale or future-dated')
+                    if not snapshot.risk_tiers:
+                        raise ValueError('Exchange risk tiers are missing')
+                    mark_price_value = mark_value
+                    mark_timestamp_value = mark_ts
+                    risk_tiers = snapshot.risk_tiers
+                    raw_risk_tiers = [{
+                        'tier': tier.tier,
+                        'min_notional': str(tier.min_notional),
+                        'max_notional': str(tier.max_notional),
+                        'maintenance_margin_rate': str(tier.maintenance_margin_rate),
+                        'initial_margin_rate': str(tier.initial_margin_rate) if tier.initial_margin_rate is not None else None,
+                        'max_leverage': str(tier.max_leverage),
+                        'maintenance_margin_deduction': str(tier.maintenance_margin_deduction),
+                        'maintenance_margin_deduction_verified': tier.maintenance_margin_deduction_verified,
+                        'source': tier.source,
+                    } for tier in risk_tiers]
+                    risk_tiers_fetched_at = snapshot.risk_tiers_fetched_at
+                    futures_risk_validated = True
+                    mark_price = mark_price_value
+                    index_price = float(snapshot.index_price)
+                    market_metrics.update({
+                        'mark_price': mark_price,
+                        'index_price': index_price,
+                        'mark_index_basis_pct': (mark_price / index_price - 1.0) * 100.0,
+                        'funding_rate': float(snapshot.funding_rate),
+                        'open_interest': float(snapshot.open_interest),
+                    })
+                    futures_risk_provenance = {
+                        'status': 'PASS', 'provider': snapshot.provider,
+                        'contract_id': snapshot.contract_id,
+                        'market_type': 'linear_usdt_perpetual',
+                        'mark_price_valid': True, 'mark_price': mark_price,
+                        'mark_age_seconds': round(mark_age, 3),
+                        'index_price': index_price,
+                        'mark_timestamp': mark_ts.isoformat(),
+                        'derivatives_timestamp': mark_ts.isoformat(),
+                        'snapshot_received_at': snapshot.received_at.isoformat() if snapshot.received_at else None,
+                        'risk_tier_count': len(risk_tiers),
+                        'risk_tier_deduction_verified': all(tier.maintenance_margin_deduction_verified for tier in risk_tiers),
+                        'risk_tier_source': sorted({tier.source for tier in risk_tiers}),
+                        'risk_tiers_fetched_at': risk_tiers_fetched_at.isoformat() if risk_tiers_fetched_at else None,
+                        'snapshot_routed_at': snapshot_route.routed_at.isoformat(),
+                        'snapshot_processing_at': snapshot_route.routed_at.isoformat(),
+                        'snapshot_failover_attempts': list(snapshot_route.attempts),
+                    }
+
+                    # Additional history/depth/liquidation channels are explicitly
+                    # provider-scoped; none can overwrite the atomic risk snapshot.
+                    if routed.provider == 'bybit':
                         try:
                             oi_payload = bybit_provider._get_json(
                                 '/v5/market/open-interest',
                                 {'category': 'linear', 'symbol': sym, 'intervalTime': '1h', 'limit': '2'},
                             )
-                            oi_rows = oi_payload.get('result', {}).get('list', [])
-                            oi_rows = sorted(oi_rows, key=lambda row: int(row['timestamp']))
+                            oi_rows = sorted(
+                                oi_payload.get('result', {}).get('list', []),
+                                key=lambda row: int(row['timestamp']),
+                            )
                             if len(oi_rows) >= 2:
                                 oi_latest = datetime.fromtimestamp(int(oi_rows[-1]['timestamp']) / 1000, tz=UTC)
                                 oi_age = (datetime.now(UTC) - oi_latest).total_seconds()
-                                old_oi = float(oi_rows[-2]['openInterest'])
-                                new_oi = float(oi_rows[-1]['openInterest'])
+                                old_oi, new_oi = float(oi_rows[-2]['openInterest']), float(oi_rows[-1]['openInterest'])
                                 if -5 <= oi_age <= 5400 and old_oi > 0 and new_oi >= 0:
                                     market_metrics['open_interest_change_pct'] = (new_oi / old_oi - 1.0) * 100.0
                                     futures_risk_provenance['open_interest_history_timestamp'] = oi_latest.isoformat()
@@ -2480,8 +2510,6 @@ class Handler(BaseHTTPRequestHandler):
                                     futures_risk_provenance['open_interest_history_error'] = 'historical OI timestamp stale/future or values invalid'
                         except Exception as oi_exc:
                             futures_risk_provenance['open_interest_history_error'] = str(oi_exc)[:160]
-                        # A REST order-book snapshot provides a bounded depth
-                        # imbalance, not liquidation flow or a heatmap.
                         try:
                             book_payload = bybit_provider._get_json(
                                 '/v5/market/orderbook',
@@ -2490,8 +2518,7 @@ class Handler(BaseHTTPRequestHandler):
                             book = book_payload.get('result', {})
                             book_ts = datetime.fromtimestamp(int(book_payload.get('time', 0)) / 1000, tz=UTC)
                             book_age = (datetime.now(UTC) - book_ts).total_seconds()
-                            bids = book.get('b', [])
-                            asks = book.get('a', [])
+                            bids, asks = book.get('b', []), book.get('a', [])
                             bid_notional = sum(float(level[0]) * float(level[1]) for level in bids)
                             ask_notional = sum(float(level[0]) * float(level[1]) for level in asks)
                             if -5 <= book_age <= 15 and bids and asks and bid_notional + ask_notional > 0:
@@ -2504,26 +2531,11 @@ class Handler(BaseHTTPRequestHandler):
                         except Exception as book_exc:
                             futures_risk_provenance['order_book_error'] = str(book_exc)[:160]
                         try:
-                            from atlas.market_data.sentiment import AlternativeMeSentimentProvider
-                            sentiment, sentiment_cached = cached(
-                                'global-sentiment:alternative-me',
-                                lambda: AlternativeMeSentimentProvider(timeout_seconds=5).fetch_latest(max_age_seconds=172800),
-                            )
-                            market_metrics['sentiment_score'] = float(sentiment.normalized_score)
-                            sentiment_scope = sentiment.scope
-                            sentiment_provenance = {
-                                'status': 'VALID', 'source': sentiment.source,
-                                'scope': sentiment.scope, 'value': sentiment.value,
-                                'classification': sentiment.classification,
-                                'timestamp': sentiment.timestamp.isoformat(),
-                                'cached': sentiment_cached, 'symbol_specific': False,
-                            }
-                        except Exception as sentiment_exc:
-                            sentiment_provenance['reason'] = f'{type(sentiment_exc).__name__}: {str(sentiment_exc)[:160]}'
-                        try:
                             from atlas.market_data.bybit_liquidations import get_bybit_liquidation_collector
                             liquidation_collector = get_bybit_liquidation_collector(sym)
-                            liquidation = liquidation_collector.snapshot(window_seconds=900, max_heartbeat_age_seconds=35, min_events=3)
+                            liquidation = liquidation_collector.snapshot(
+                                window_seconds=900, max_heartbeat_age_seconds=35, min_events=3
+                            )
                             liquidation_provenance = {
                                 'status': 'VALID' if liquidation.valid else 'COLLECTING',
                                 'source': liquidation.source, 'scope': 'symbol_specific',
@@ -2540,14 +2552,32 @@ class Handler(BaseHTTPRequestHandler):
                                 market_metrics['liquidation_count'] = int(liquidation.event_count)
                         except Exception as liquidation_exc:
                             liquidation_provenance['reason'] = f'{type(liquidation_exc).__name__}: {str(liquidation_exc)[:160]}'
-                    except Exception as risk_exc:
-                        futures_risk_reasons.append(f'{type(risk_exc).__name__}: {str(risk_exc)[:200]}')
-                        futures_risk_provenance['reason'] = futures_risk_reasons[-1]
-                else:
-                    futures_risk_reasons.append(
-                        f'{routed.provider} OHLCV selected, but no matching verified Mark/Index and risk-tier snapshot is available'
-                    )
-                    futures_risk_provenance['reason'] = futures_risk_reasons[-1]
+                    # Global sentiment is independent evidence and never described
+                    # as symbol-specific or mixed into the exchange snapshot.
+                    try:
+                        from atlas.market_data.sentiment import AlternativeMeSentimentProvider
+                        sentiment, sentiment_cached = cached(
+                            'global-sentiment:alternative-me',
+                            lambda: AlternativeMeSentimentProvider(timeout_seconds=5).fetch_latest(max_age_seconds=172800),
+                        )
+                        market_metrics['sentiment_score'] = float(sentiment.normalized_score)
+                        sentiment_scope = sentiment.scope
+                        sentiment_provenance = {
+                            'status': 'VALID', 'source': sentiment.source,
+                            'scope': sentiment.scope, 'value': sentiment.value,
+                            'classification': sentiment.classification,
+                            'timestamp': sentiment.timestamp.isoformat(),
+                            'cached': sentiment_cached, 'symbol_specific': False,
+                        }
+                    except Exception as sentiment_exc:
+                        sentiment_provenance['reason'] = f'{type(sentiment_exc).__name__}: {str(sentiment_exc)[:160]}'
+                except Exception as risk_exc:
+                    futures_risk_validated = False
+                    futures_risk_reasons.append(f'{type(risk_exc).__name__}: {str(risk_exc)[:200]}')
+                    futures_risk_provenance.update({
+                        'status': 'BLOCKED', 'mark_price_valid': False,
+                        'reason': futures_risk_reasons[-1],
+                    })
                 stage_timings['risk_snapshot_ms'] = round((time.monotonic() - request_started) * 1000 - stage_timings['ohlcv_routing_ms'], 2)
                 analysis_started = time.monotonic()
                 scan = analyze_agent_candles(

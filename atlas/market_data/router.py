@@ -132,12 +132,14 @@ class FuturesOHLCVRouter:
         return tuple(ordered)
 
     def fetch_futures_ohlcv(
-        self, symbol: str, timeframe: str, limit: int = 200
+        self, symbol: str, timeframe: str, limit: int = 200, *, min_candles: int = 1
     ) -> OHLCVRouteResult:
         if not symbol.strip() or not timeframe:
             raise ValueError("symbol and timeframe required")
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be 1..1000")
+        if not 1 <= min_candles <= limit:
+            raise ValueError("min_candles must be between 1 and limit")
         now = self._utc(self.clock())
         errors = []
         for provider in self.providers:
@@ -147,6 +149,10 @@ class FuturesOHLCVRouter:
                     continue
                 candles = provider.fetch_ohlcv(symbol, timeframe, limit)
                 valid = self._validate(provider, candles, symbol, timeframe, limit, now)
+                if len(valid) < min_candles:
+                    raise ValueError(
+                        f"insufficient completed candles ({len(valid)} < {min_candles})"
+                    )
                 return OHLCVRouteResult(provider.name, valid, now, self._utc(valid[-1].timestamp), tuple(errors))
             except Exception as exc:
                 errors.append(f"{provider.name}: {type(exc).__name__}: {exc}")
