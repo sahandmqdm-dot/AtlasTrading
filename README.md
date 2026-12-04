@@ -1,91 +1,135 @@
 # Atlas Trading AI
 
-**Atlas Trading AI — Futures Research & Paper-Simulation Platform**
+**Futures research, market intelligence, backtesting, and paper simulation**
 
-A modular, exchange-agnostic research platform for market scanning, technical analysis, risk evaluation, backtesting, and paper trading.
+Atlas Trading AI is a modular, Windows-friendly research dashboard for cryptocurrency derivatives. It combines public market-data adapters, deterministic specialist analysis, data-quality gates, risk checks, backtesting, and a virtual paper-trading journal.
 
-> **Safety boundary:** this repository is research and simulation software. Live order execution is disabled by design. No agent or provider in this baseline can submit a live order.
+> **Risk notice:** Experimental research software—not financial advice, a broker, or a production trading system. No signal accuracy or returns are guaranteed. Live exchange order execution is disabled.
 
-## Project status
+## Features
+- 15 deterministic specialists with role-specific assessments. These are rule-based modules, not 15 independent LLMs.
+- Weighted research consensus, quorum/margin checks, veto-first risk and data-quality gates, independent adjudication.
+- Public derivatives context: funding, open interest, order book, liquidation snapshots, sentiment and instrument tiers when supported.
+- Modular market-data adapters: OKX linear swaps, Bybit public spot/linear, and Nobitex public spot.
+- Nobitex scanner ranks markets within quote-currency groups; RLS and USDT turnover are not directly compared.
+- Price comparison primitives reject stale, duplicate, incompatible-unit and incompatible-market quotes.
+- Candle-based backtesting and rolling walk-forward research with fees, slippage and funding inputs.
+- Paper positions, simulated fills, fixed virtual sizing, SQLite trade/event journal.
+- Streamlit dashboard with research scan, charts, specialist telemetry and manual scans.
 
-The local Windows dashboard now runs a live research scan: confirmed OKX USDT-swap candles plus current funding, open interest, order-book depth and recent liquidation snapshots are checked and passed to all 15 deterministic specialist agents. This is an early research milestone, not a production trading system. Historical open-interest change, sentiment and the paper portfolio ledger remain incomplete; missing evidence fails closed.
+## Safety and limitations
+- Binance is intentionally excluded.
+- Nobitex integration is Spot-only. No Nobitex futures capability is assumed.
+- Public market-data adapters do not require API credentials.
+- Live execution safety defaults are DRY_RUN=True and LIVE_TRADING_ENABLED=False. Live order requests are rejected.
+- Paper trading does not call exchange order endpoints.
+- Research/paper interfaces do not read exchange wallets, account equity, deposits or live positions.
+- Paper size is fixed virtual quote notional, not account-derived.
+- The historical backtest does not replay the complete live 15-specialist consensus and all historical derivatives evidence.
+- Data coverage, fees, slippage, contract rules, and provider reliability can materially change results. Passing tests is not evidence of profitability.
 
-## Supported design
-
-- Python 3.12+
-- Windows-native development; no Docker or WSL requirement
-- Streamlit dashboard
-- Modular market-data providers
-- Nobitex as a prioritized provider where its documented endpoints support the requested market-data features
-- Other providers can be added behind the same interfaces
-- Binance is intentionally excluded
-- Research, backtesting, and paper simulation only
-
-**Important:** Do not infer that Nobitex offers futures/perpetual contracts. Derivative capabilities must be explicitly verified per provider and instrument. Unsupported capabilities must fail closed.
+## Requirements
+- Windows 10/11 (native Windows setup is the quick-start path)
+- Python 3.12
+- Internet access for public market-data endpoints
+- Docker and WSL are not required
 
 ## Quick start (PowerShell)
+Clone and run from the repository root:
 
-```powershell
-cd C:\AtlasTrading-Git
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-Copy-Item .env.example .env
-streamlit run app.py
-```
+    git clone https://github.com/sahandmqdm-dot/AtlasTrading.git
+    cd AtlasTrading
+    py -3.12 -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    python -m pip install --upgrade pip
+    pip install -r requirements.txt
+    Copy-Item .env.example .env
 
-## Safety defaults
+Replace the sample APP_SECRET in .env with a long, unique local secret. Never commit .env or credentials.
 
-- `core/exchange.py` pins `DRY_RUN = True` and `LIVE_TRADING_ENABLED = False`.
-- `place_order()` always raises; no live-order API method or authenticated exchange client exists.
-- OKX V5 public linear-swap candles, funding, current open interest, order-book depth and recent liquidation snapshots feed the live research scan; no API key is required.
-- Bybit public adapter remains available, but its API returned HTTP 403 from the current network during validation.
-- Nobitex public spot data is reachable, but no Nobitex futures capability is assumed or used for perpetual trading.
-- Missing, stale, invalid, or unsupported critical data must result in HOLD/REJECT, never a guessed trade.
-- Exchange wallet balances, account equity and live positions are not read by the market-analysis pipeline and cannot affect specialist votes or directional consensus. Future paper sizing will use a separate virtual ledger with its own simulated starting capital.
+Start the dashboard:
 
-## Initial architecture
+    streamlit run app.py
 
-```text
-app.py
-atlas/
-  config.py
-  safety.py
-  market_data/
-    base.py
-    registry.py
-  agents/
-    base.py
-    orchestrator.py
-tests/
-```
+Streamlit prints a local URL (typically http://localhost:8501).
 
-## Development principles
+## Configuration
+Review .env.example. Main settings include APP_ENV, APP_SECRET, safety flags, provider selection, data-freshness threshold, optional ChartAnalyzer integration and optional AI advisory routing (disabled by default).
 
-1. Provider capability claims must be evidence-based and instrument-specific.
-2. Normalize timestamps to UTC internally.
-3. Track source, symbol, timeframe, and freshness for every market-data response.
-4. Keep risk vetoes independent from weighted strategy consensus.
-5. Treat mock data as development-only; it cannot authorize a signal.
-6. Include fees, slippage, funding (when applicable), and realistic fill assumptions in simulations.
-7. Never store API secrets in source control.
+Do not expose the dashboard to the public internet without authentication, TLS, rate limiting, secrets management, monitoring and a deployment security review.
 
-## Roadmap
+## Provider scope
+| Provider | Adapter scope |
+|---|---|
+| OKX | Public derivatives data; supported endpoints depend on instrument/region |
+| Bybit | Public Spot/linear data; network availability varies |
+| Nobitex | Public Spot ticker, order book, symbols, candles and scanner |
+| Alternative.me | Broad-market Fear & Greed index, not asset-specific |
 
-- [x] Repository foundation and safety defaults
-- [x] Market-data contracts and provider capability registry foundation
-- [x] Read-only OKX linear-swap candle adapter
-- [x] First live scanner with EMA, RSI, ATR, volume, support/resistance and price-action context
-- [x] Fifteen deterministic specialist agents and veto-based orchestrator
-- [ ] Additional validated exchange adapters (including Nobitex only for documented supported markets)
-- [x] OKX funding, current open-interest, order-book depth and liquidation-snapshot adapters
-- [ ] Historical open-interest change and sentiment adapters
-- [ ] Paper portfolio ledger and portfolio-capacity approval
-- [ ] Historical backtesting
-- [ ] Paper-trading ledger and audit trail
-- [ ] Dashboard, observability, and expanded test coverage
+Capabilities must be verified per provider/instrument. Missing or stale critical data should block/downgrade analysis rather than be guessed.
+
+## Architecture
+- app.py: Streamlit dashboard
+- atlas/agents: 15 deterministic specialists and orchestration
+- atlas/analysis: consensus, validation, adjudication and history
+- atlas/ai: optional advisory router (disabled by default)
+- atlas/backtesting: backtest and walk-forward engines
+- atlas/execution: paper executor
+- atlas/market_data: public provider adapters and market scanner
+- atlas/trading: signals, risk, sizing, paper positions and ledger
+- atlas/ui: dashboard visualizations
+- core: execution safety boundary
+- tests: automated tests
+
+## Development checks
+Run these in the activated virtual environment:
+
+    python -m pytest -q
+    ruff check .
+    python -m compileall -q atlas core app.py
+    git diff --check
+
+CI runs on Windows/Python 3.12. Tests use deterministic fixtures and mocked providers; passing tests do not imply provider availability or strategy profitability.
+
+## Contributing and security
+See CONTRIBUTING.md and SECURITY.md before proposing changes or reporting vulnerabilities.
+
+## Project status
+Active development. APIs, research logic and data coverage may change. This baseline is intended for local research and paper simulation.
 
 ## License
+No open-source license has been selected. Until a license is added, no open-source reuse rights are granted. Please contact the maintainer for permission.
+## Research Engine Updates
 
-License has not yet been selected. All rights reserved by default until a license is added.
+- Candle-close Equity Curve snapshots track realized/unrealized PnL, cumulative fees/funding, peak equity and drawdown.
+- Walk-forward candidate selection uses normalized return, capped profit factor, bounded per-trade Sharpe and drawdown penalties, with a minimum training trade preference.
+- Futures stress scenarios cover adverse price gaps, funding shocks, liquidity-scaled slippage, estimated fees and liquidation-price crossings.
+- The dashboard includes an interactive isolated-futures stress panel; scenarios are hypothetical and send no orders.
+
+## Stress and equity-model limitations
+
+Equity snapshots are candle-close based. OHLC candles cannot reliably reconstruct intrabar high/low ordering, so this is not an intrabar liquidation simulator. Futures stress outputs are sensitivity estimates for isolated linear contracts and are not exchange liquidation quotes or live mark-price checks.
+- Continuous market scanning is disabled by default; enable it explicitly to avoid unnecessary provider polling or repeated requests when feeds are unavailable.
+- Explicit paper-entry buttons are gated by a fresh Mark Price, exchange risk tiers, data quality and adjudicator direction; paper stops/targets are checked only on fresh dashboard scans.
+
+
+## Scenario Optimization Engine v1
+
+`atlas.trading.scenario_optimizer` provides a deterministic SHORT-only 1H benchmark for comparing aggressive, pullback and breakdown plans. It validates candle integrity, symbol/timeframe consistency, duplicate timestamps and gaps; calculates ATR and prior swing structure; derives a structural stop above the greater of prior swing high and supplied resistance; computes three support targets, weighted R:R, and cost-aware position size from a fixed account-risk budget.
+
+The engine is a research calculator only: `authorization` remains `WAIT`, and it has no exchange/order interface. The caller must validate source provenance, live freshness, mark price, contract specifications, funding and market-data quality before presenting a live-market assessment. The supplied resistance/support levels are hypotheses, not automatically discovered levels. R:R does not model fill probability, partial-fill behavior, gap-through-stop losses or liquidation mechanics.
+
+Benchmark fixture: ZEC/USDT, 1h, SHORT; draft Entry 756, SL 768.09, TP2 731.81; resistance 780-800; supports 750/731/703; risk budget 0.5% of 10,000 quote-currency equity. The fixture tests the optimizer mechanics, not current ZEC market conditions or profitability.
+
+
+## Android / Termux runtime
+
+The lightweight mobile dashboard is read-only. Manage it from Termux:
+
+```bash
+bash scripts/android/start.sh
+bash scripts/android/status.sh
+bash scripts/android/stop.sh
+```
+
+See [`docs/ANDROID_TERMUX.md`](docs/ANDROID_TERMUX.md) for runtime, network-binding, and safety details. Do not expose the unauthenticated dashboard outside a trusted private network.

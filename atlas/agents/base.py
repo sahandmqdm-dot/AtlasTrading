@@ -26,5 +26,4 @@ class AgentResult:
 class Agent(Protocol):
     name: str
 
-    def analyze(self, market_context: dict[str, Any]) -> AgentResult:
-        ...
+    def analyze(self, market_context: dict[str, Any]) -> AgentResult: ...

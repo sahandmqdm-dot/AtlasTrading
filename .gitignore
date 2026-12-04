@@ -25,7 +25,7 @@ credentials.json
 
 # Local data and logs
 data/
-runtime/*.pid
+runtime/
 cache/
 logs/
 *.log
@@ -41,3 +41,8 @@ Thumbs.db
 # Local agent skill installations
 .agents/
 .claude/
+# Local recovery artifacts and device-only progress journals
+*.bak
+*.bak_*
+*.pre_*
+.atlas-progress.md
