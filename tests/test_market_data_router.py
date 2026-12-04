@@ -230,3 +230,29 @@ def test_router_rejects_missing_candle_intervals(clock):
     provider = FakeProvider("p1", ProviderCapabilities(futures_ohlcv=True), [first, second])
     with pytest.raises(OHLCVRouterError, match="missing candle interval"):
         FuturesOHLCVRouter([provider], clock=clock).fetch_futures_ohlcv("BTCUSDT", "5m", 10)
+
+
+def test_insufficient_completed_candles_triggers_provider_failover(clock):
+    short = FakeProvider(
+        "p1", ProviderCapabilities(futures_ohlcv=True),
+        [candle(timestamp=NOW - timedelta(seconds=320))],
+    )
+    complete = FakeProvider(
+        "p2", ProviderCapabilities(futures_ohlcv=True),
+        [
+            candle(source="p2", timestamp=NOW - timedelta(seconds=620)),
+            candle(source="p2", timestamp=NOW - timedelta(seconds=320)),
+        ],
+    )
+    result = FuturesOHLCVRouter([short, complete], clock=clock).fetch_futures_ohlcv(
+        "BTCUSDT", "5m", 10, min_candles=2
+    )
+    assert result.provider == "p2"
+    assert len(result.candles) == 2
+    assert any("insufficient completed candles" in item for item in result.attempts)
+
+
+def test_minimum_candle_requirement_is_validated():
+    p = FakeProvider("p1", ProviderCapabilities(futures_ohlcv=True), [candle()])
+    with pytest.raises(ValueError, match="min_candles"):
+        FuturesOHLCVRouter([p]).fetch_futures_ohlcv("BTCUSDT", "5m", 10, min_candles=11)

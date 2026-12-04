@@ -153,3 +153,11 @@ def test_snapshot_gate_rejects_missing_candle_intervals():
     newer = candle(ts=NOW - timedelta(seconds=30))
     with pytest.raises(FuturesSnapshotError, match="missing candle interval"):
         gate().validate(snapshot(candles=(older, newer)))
+
+
+def test_snapshot_receive_timestamp_must_be_fresh_and_after_source_time():
+    with pytest.raises(FuturesSnapshotError, match="receive time precedes"):
+        gate().validate(snapshot(received_at=NOW - timedelta(seconds=10)))
+    with pytest.raises(FuturesSnapshotError, match="receive time stale"):
+        gate().validate(snapshot(received_at=NOW - timedelta(seconds=31)))
+    assert gate().validate(snapshot(received_at=NOW + timedelta(seconds=1)))

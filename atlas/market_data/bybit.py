@@ -309,6 +309,7 @@ class BybitMarketDataProvider(MarketDataProvider):
                     "initial_margin_rate": float(imr_pct),
                     "max_leverage": float(max_leverage),
                     "maintenance_margin_deduction": float(deduction),
+                    "maintenance_margin_deduction_verified": deduction_raw not in (None, ""),
                     "symbol": normalized,
                     "source": "bybit_public_risk_limit",
                 })

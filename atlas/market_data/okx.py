@@ -197,6 +197,15 @@ class OKXMarketDataProvider(MarketDataProvider):
             funding_rate = Decimal(str(funding_rows[0]["fundingRate"]))
             open_interest_raw = interest_rows[0].get("oiCcy") or interest_rows[0].get("oi")
             open_interest = Decimal(str(open_interest_raw))
+            funding_ts = int(funding_rows[0]["ts"])
+            interest_ts = int(interest_rows[0]["ts"])
+            if funding_ts <= 0 or interest_ts <= 0:
+                raise ValueError("missing or invalid funding/open-interest source timestamp")
+            if abs(funding_ts - interest_ts) > 10_000:
+                raise ValueError("funding/open-interest source timestamps diverge")
+            metrics_timestamp = datetime.fromtimestamp(
+                min(funding_ts, interest_ts) / 1000, tz=UTC
+            ).isoformat()
             book = book_rows[0]
             bids = book.get("bids", [])
             asks = book.get("asks", [])
@@ -259,7 +268,10 @@ class OKXMarketDataProvider(MarketDataProvider):
             ):
                 raise OKXMarketDataError("OKX returned invalid funding or open-interest values")
 
-            metrics: dict[str, float | int] = {
+            metrics: dict[str, float | int | str] = {
+                "symbol": instrument_id,
+                "source": self.name,
+                "timestamp": metrics_timestamp,
                 "funding_rate": float(funding_rate),
                 "open_interest": float(open_interest),
                 "order_flow_imbalance": float((bid_notional - ask_notional) / total_depth),
