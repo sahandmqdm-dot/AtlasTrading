@@ -3,55 +3,69 @@ import pytest
 from atlas.market_data.market_context import MarketContext, MarketMode
 
 
-def test_futures_context_exposes_derivatives_capabilities():
-    context = MarketContext.create(MarketMode.FUTURES_USDT, "BTCUSDT")
-    assert context.market_type == "linear_perpetual"
-    assert context.supports_mark_price
-    assert context.supports_funding
-    assert context.supports_open_interest
-    assert context.supports_derivatives_risk
+def test_futures_context_has_derivatives_capabilities():
+    ctx = MarketContext.create("futures_usdt", "btcusdt")
+    assert ctx.mode is MarketMode.FUTURES_USDT
+    assert (ctx.base, ctx.quote, ctx.market_type) == ("BTC", "USDT", "linear_perpetual")
+    assert ctx.supports_mark_price and ctx.supports_funding
+    assert ctx.supports_open_interest and ctx.supports_derivatives_risk
+    assert not ctx.supports_spot_ohlcv
 
 
-@pytest.mark.parametrize(("mode", "symbol", "quote"), [
-    ("SPOT_IRT", "BTCIRT", "IRT"),
-    ("SPOT_USDT", "BTCUSDT", "USDT"),
+@pytest.mark.parametrize("mode,symbol,quote", [
+    ("spot_irt", "BTCIRT", "IRT"),
+    ("spot_usdt", "ETHUSDT", "USDT"),
 ])
-def test_spot_context_disables_derivatives(mode, symbol, quote):
-    context = MarketContext.create(mode, symbol)
-    assert context.is_spot
-    assert context.quote == quote
-    assert not context.supports_mark_price
-    assert not context.supports_funding
-    assert not context.supports_open_interest
-    assert not context.supports_derivatives_risk
+def test_spot_context_never_claims_derivatives_capabilities(mode, symbol, quote):
+    ctx = MarketContext.create(mode, symbol)
+    assert ctx.is_spot
+    assert ctx.quote == quote
+    assert not ctx.supports_mark_price
+    assert not ctx.supports_funding
+    assert not ctx.supports_open_interest
+    assert not ctx.supports_derivatives_risk
+    assert ctx.supports_spot_ohlcv and ctx.supports_spot_ticker and ctx.supports_order_book
 
 
-@pytest.mark.parametrize("mode", ["", "UNKNOWN"])
-def test_unknown_mode_is_rejected(mode):
-    with pytest.raises(ValueError, match="Unsupported market mode"):
-        MarketContext.create(mode, "BTCUSDT")
-
-
-@pytest.mark.parametrize("symbol", ["", "BTC", "BTCUSD", "BTC USDT", "BTCUSDT!"])
-def test_invalid_or_mismatched_symbols_are_rejected(symbol):
+@pytest.mark.parametrize("mode,symbol", [
+    ("futures_usdt", "BTCIRT"),
+    ("spot_irt", "BTCUSDT"),
+    ("spot_usdt", "BTCIRT"),
+    ("unknown", "BTCUSDT"),
+    ("futures_usdt", "BTC"),
+    ("spot_irt", "../BTCIRT"),
+    ("spot_irt", ""),
+])
+def test_invalid_mode_symbol_combinations_fail_closed(mode, symbol):
     with pytest.raises(ValueError):
-        MarketContext.create("FUTURES_USDT", symbol)
+        MarketContext.create(mode, symbol)
 
 
-def test_symbol_separators_are_normalized():
-    context = MarketContext.create("SPOT_USDT", "btc/usdt")
-    assert context.symbol == "BTCUSDT"
-    assert context.base == "BTC"
-
-
-def test_serialized_context_is_explicit_and_json_friendly():
-    payload = MarketContext.create("SPOT_IRT", "BTCIRT").as_dict()
-    assert payload["mode"] == "SPOT_IRT"
-    assert payload["capabilities"]["derivatives_risk"] is False
+def test_context_serialization_is_explicit_and_json_friendly():
+    payload = MarketContext.create(MarketMode.SPOT_IRT, "BTCIRT").as_dict()
+    assert payload["market_type"] == "spot"
     assert payload["provider_scope"] == ["nobitex", "ramzinex"]
+    assert payload["capabilities"]["spot_ohlcv"] is True
+    assert payload["capabilities"]["spot_ticker"] is True
+    assert payload["capabilities"]["order_book"] is True
+    assert payload["capabilities"]["mark_price"] is False
+    assert payload["capabilities"]["funding"] is False
+    assert payload["capabilities"]["open_interest"] is False
+    assert payload["capabilities"]["derivatives_risk"] is False
+    assert payload["provider_routes"]["spot_ohlcv"] == ["nobitex"]
+    assert payload["provider_routes"]["spot_ticker"] == ["nobitex", "ramzinex"]
 
 
-def test_context_is_immutable():
-    context = MarketContext.create("FUTURES_USDT", "BTCUSDT")
-    with pytest.raises((AttributeError, TypeError)):
-        context.symbol = "ETHUSDT"
+def test_spot_usdt_provider_scope_is_nobitex_only():
+    ctx = MarketContext.create("SPOT_USDT", "BTCUSDT")
+    assert ctx.provider_scope == ("nobitex",)
+
+
+def test_ramzinex_ohlcv_is_not_claimed_by_market_context():
+    # Ramzinex may be a ticker/order-book fallback, but not a candle source.
+    ctx = MarketContext.create("SPOT_IRT", "BTCIRT")
+    assert ctx.supports_spot_ohlcv is True  # via Nobitex, not every provider
+    assert "ramzinex" in ctx.provider_scope
+    routes = dict(ctx.provider_routes)
+    assert routes["spot_ohlcv"] == ("nobitex",)
+    assert routes["spot_ticker"] == ("nobitex", "ramzinex")

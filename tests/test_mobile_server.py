@@ -1085,3 +1085,59 @@ def test_exchange_risk_tiers_endpoint_uses_bitget_when_bitget_mark_is_selected(m
         server.shutdown()
         server.server_close()
         worker.join(timeout=2)
+
+
+def test_market_context_api_exposes_provider_specific_spot_routes():
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+    import json
+    from mobile_server import Handler
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+        connection.request("GET", "/api/market-context?mode=SPOT_IRT&symbol=BTCIRT")
+        response = connection.getresponse()
+        payload = json.loads(response.read())
+        assert response.status == 200
+        assert payload["status"] == "validated"
+        assert payload["read_only"] is True
+        assert payload["trading_enabled"] is False
+        assert payload["data_route_status"] == "spot_route_not_integrated"
+        assert payload["provider_routes"]["spot_ohlcv"] == ["nobitex"]
+        assert payload["provider_routes"]["spot_ticker"] == ["nobitex", "ramzinex"]
+        assert payload["capabilities"]["derivatives_risk"] is False
+        connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
+def test_market_context_api_rejects_mismatched_market_symbol():
+    from http.client import HTTPConnection
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+    import json
+    from mobile_server import Handler
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    try:
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+        connection.request("GET", "/api/market-context?mode=FUTURES_USDT&symbol=BTCIRT")
+        response = connection.getresponse()
+        payload = json.loads(response.read())
+        assert response.status == 400
+        assert payload["status"] == "invalid"
+        assert payload["read_only"] is True
+        assert payload["trading_enabled"] is False
+        connection.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)

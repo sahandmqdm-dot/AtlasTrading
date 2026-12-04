@@ -29,6 +29,10 @@ class MarketContext:
     supports_funding: bool
     supports_open_interest: bool
     supports_derivatives_risk: bool
+    supports_spot_ohlcv: bool
+    supports_spot_ticker: bool
+    supports_order_book: bool
+    provider_routes: tuple[tuple[str, tuple[str, ...]], ...]
 
     @classmethod
     def create(cls, mode: str | MarketMode, symbol: str) -> "MarketContext":
@@ -48,14 +52,25 @@ class MarketContext:
                 raise ValueError("USDT perpetual symbols must end with USDT")
             return cls(selected, normalized, normalized[:-4], "USDT",
                        "linear_perpetual", ("bitget", "bybit", "okx"),
-                       True, True, True, True)
+                       True, True, True, True, False, False, False, ())
 
         quote = "IRT" if selected is MarketMode.SPOT_IRT else "USDT"
         if not normalized.endswith(quote) or len(normalized) <= len(quote):
             raise ValueError(f"{quote} spot symbols must end with {quote}")
-        return cls(selected, normalized, normalized[:-len(quote)], quote,
-                   "spot", ("nobitex", "ramzinex") if quote == "IRT"
-                   else ("nobitex",), False, False, False, False)
+        # Nobitex supports spot ticker, order book and OHLCV for both quote
+        # families. Ramzinex currently supports IRT-quoted ticker/order-book
+        # snapshots only; its historical OHLCV endpoint is not verified.
+        providers = ("nobitex", "ramzinex") if quote == "IRT" else ("nobitex",)
+        ticker_orderbook = providers
+        provider_routes = (
+            ("spot_ticker", ticker_orderbook),
+            ("spot_ohlcv", ("nobitex",)),
+            ("order_book", ticker_orderbook),
+        )
+        return cls(
+            selected, normalized, normalized[:-len(quote)], quote, "spot",
+            providers, False, False, False, False, True, True, True, provider_routes,
+        )
 
     @property
     def is_spot(self) -> bool:
@@ -69,10 +84,14 @@ class MarketContext:
             "quote": self.quote,
             "market_type": self.market_type,
             "provider_scope": list(self.provider_scope),
+            "provider_routes": {key: list(value) for key, value in self.provider_routes},
             "capabilities": {
                 "mark_price": self.supports_mark_price,
                 "funding": self.supports_funding,
                 "open_interest": self.supports_open_interest,
                 "derivatives_risk": self.supports_derivatives_risk,
+                "spot_ohlcv": self.supports_spot_ohlcv,
+                "spot_ticker": self.supports_spot_ticker,
+                "order_book": self.supports_order_book,
             },
         }
