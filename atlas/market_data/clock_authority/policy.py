@@ -47,7 +47,10 @@ def evaluate_clock_policy(observations, windows_time, *, now=None) -> dict:
     maximum_sync_age_seconds = 300
     try:
         poll_interval = float(windows_time.get("poll_interval_seconds") or 0)
-        if 0 < poll_interval <= 3600:
+        # W32Time can report exponential poll intervals up to 4096 seconds.
+        # Accept the reported interval but retain the strict 30-minute hard cap;
+        # never scale the gate beyond 1800 seconds.
+        if 0 < poll_interval <= 7200:
             maximum_sync_age_seconds = min(1800, max(300, poll_interval * 2))
     except (TypeError, ValueError):
         pass
