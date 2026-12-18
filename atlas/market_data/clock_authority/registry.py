@@ -7,6 +7,7 @@ checked through public ASN-origin DNS data:
 The distinct origin ASNs support network-level independence. They do not prove
 geographic or upstream-path independence, which remains a documented limitation.
 """
+
 from __future__ import annotations
 
 from .models import ClockSource
