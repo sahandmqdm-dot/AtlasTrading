@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from .models import ClockSource
 
-
 DEFAULT_SOURCES = (
     ClockSource(
         "ntp_ir_ipm_as6736", "NTP", "194.225.150.25", "asn_6736_ipm",
