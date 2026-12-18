@@ -95,8 +95,10 @@ def test_clock_health_reports_midpoint_offset_and_rtt_uncertainty():
     assert result["status"] in {"MEASURED", "HIGH_RTT"}
     assert abs(float(result["offset_ms"])) < 1500
     assert float(result["round_trip_ms"]) >= 0
+    # Both metrics are serialized to millisecond precision (3 decimals).
+    # Their half-RTT relation can therefore differ by up to 0.0005 ms.
     assert float(result["uncertainty_ms"]) == pytest.approx(
-        float(result["round_trip_ms"]) / 2
+        float(result["round_trip_ms"]) / 2, abs=0.0005
     )
 
 
