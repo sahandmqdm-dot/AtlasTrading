@@ -28,7 +28,9 @@ def build_consensus(
             rejected.append({"source_id": item.source_id, "reason": "INVALID_TIME"})
             continue
         if not item.independence_verified:
-            rejected.append({"source_id": item.source_id, "reason": "SOURCE_INDEPENDENCE_UNVERIFIED"})
+            rejected.append(
+                {"source_id": item.source_id, "reason": "SOURCE_INDEPENDENCE_UNVERIFIED"}
+            )
         elif item.status != "MEASURED":
             rejected.append({"source_id": item.source_id, "reason": "SOURCE_NOT_MEASURED"})
         elif age < 0:
