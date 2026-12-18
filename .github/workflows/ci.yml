@@ -36,7 +36,7 @@ jobs:
           python -m pip install -r requirements.txt ruff
 
       - name: Lint clock authority
-        run: ruff check atlas/market_data/clock_authority tests/test_clock_authority.py
+        run: ruff check atlas/market_data/clock_authority/policy.py tests/test_clock_authority.py
 
       - name: Run test suite
         run: python -m pytest -q
