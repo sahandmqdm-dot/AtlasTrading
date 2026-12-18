@@ -56,3 +56,9 @@ Thumbs.db
 *.old
 *.bak_*
 *.backup_*
+
+# Local diagnostic probes and experimental scripts (retained, not released)
+scripts/_probe_0g_bulk.py
+scripts/_probe_bulk_skew.py
+scripts/_probe_okx_bulk.py
+scripts/_probe_okx_recovery.py
