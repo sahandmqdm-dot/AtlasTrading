@@ -31,6 +31,16 @@ class OHLCV:
     symbol: str
     timeframe: str
     source: str
+    source_event_id: str | None = None
+    received_at: datetime | None = None
+    timestamp_precision: str | None = None
+    raw_payload_hash: str | None = None
+    # Canonical quote denomination for prices; None means legacy/unverified.
+    quote_unit: str | None = None
+    # Native denomination returned by the source endpoint before normalization.
+    source_price_unit: str | None = None
+    # Explicit, auditable conversion applied at the adapter boundary.
+    normalization: str | None = None
 
 
 class MarketDataProvider(ABC):
@@ -43,9 +53,7 @@ class MarketDataProvider(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def fetch_ohlcv(
-        self, symbol: str, timeframe: str, limit: int = 200
-    ) -> list[OHLCV]:
+    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
         raise NotImplementedError
 
     def health(self) -> dict[str, Any]:

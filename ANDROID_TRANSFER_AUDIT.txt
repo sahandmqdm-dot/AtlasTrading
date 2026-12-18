@@ -1,0 +1,480 @@
+﻿ATLAS TRANSFER INVENTORY
+Generated: 2026-11-28T17:38:07.5241427+03:30
+ROOT: C:\AtlasTrading-Git
+
+=== SOURCE FILE INVENTORY ===
+.atlas-progress.md
+.env.example
+.gitignore
+app.py
+CODE_OF_CONDUCT.md
+CONTRIBUTING.md
+normalize_app_ui.py
+pyproject.toml
+README.md
+requirements.txt
+SECURITY.md
+.github\PULL_REQUEST_TEMPLATE.md
+.github\ISSUE_TEMPLATE\bug_report.md
+.github\ISSUE_TEMPLATE\feature_request.md
+.github\workflows\quality.yml
+.pytest_cache\.gitignore
+.pytest_cache\CACHEDIR.TAG
+.pytest_cache\README.md
+.pytest_cache\v\cache\lastfailed
+.pytest_cache\v\cache\nodeids
+.ruff_cache\.gitignore
+.ruff_cache\CACHEDIR.TAG
+.ruff_cache\0.17.5\12313401703908849258
+.ruff_cache\0.17.5\13507850930494699803
+.ruff_cache\0.17.5\15506757961718294619
+.ruff_cache\0.17.6\10254425881248073146
+.ruff_cache\0.17.6\10830693824030002546
+.ruff_cache\0.17.6\10912409013904002892
+.ruff_cache\0.17.6\11022543732999891811
+.ruff_cache\0.17.6\11562444335562617180
+.ruff_cache\0.17.6\12057533647028360299
+.ruff_cache\0.17.6\12313401703908849258
+.ruff_cache\0.17.6\13507850930494699803
+.ruff_cache\0.17.6\13802165987379407507
+.ruff_cache\0.17.6\13812667222746352275
+.ruff_cache\0.17.6\14556654694781114261
+.ruff_cache\0.17.6\15506757961718294619
+.ruff_cache\0.17.6\15991097176571438850
+.ruff_cache\0.17.6\17278051700371190677
+.ruff_cache\0.17.6\1792464770825609655
+.ruff_cache\0.17.6\2557409966522035314
+.ruff_cache\0.17.6\4567912519974257724
+.ruff_cache\0.17.6\560757011969771207
+.ruff_cache\0.17.6\5735018793957459794
+.ruff_cache\0.17.6\6279159067112972944
+.ruff_cache\0.17.6\7906621515157071677
+.streamlit\config.toml
+atlas\config.py
+atlas\safety.py
+atlas\__init__.py
+atlas\agents\base.py
+atlas\agents\orchestrator.py
+atlas\agents\specialists.py
+atlas\agents\__init__.py
+atlas\ai\advice.py
+atlas\ai\contracts.py
+atlas\ai\router.py
+atlas\ai\__init__.py
+atlas\analysis\agent_performance.py
+atlas\analysis\audit_checkpoint.py
+atlas\analysis\chief_intelligence.py
+atlas\analysis\consensus_independence.py
+atlas\analysis\decision.py
+atlas\analysis\decision_history.py
+atlas\analysis\decision_validation.py
+atlas\analysis\early_warning.py
+atlas\analysis\engine.py
+atlas\analysis\final_adjudicator.py
+atlas\analysis\__init__.py
+atlas\backtesting\agent_replay.py
+atlas\backtesting\engine.py
+atlas\backtesting\provider.py
+atlas\backtesting\strategies.py
+atlas\backtesting\stress.py
+atlas\backtesting\validation.py
+atlas\backtesting\walk_forward.py
+atlas\backtesting\__init__.py
+atlas\execution\paper.py
+atlas\integrations\chartanalyzer.py
+atlas\integrations\__init__.py
+atlas\market_data\base.py
+atlas\market_data\bybit.py
+atlas\market_data\bybit_snapshot.py
+atlas\market_data\nobitex.py
+atlas\market_data\nobitex_scanner.py
+atlas\market_data\okx.py
+atlas\market_data\price_engine.py
+atlas\market_data\registry.py
+atlas\market_data\rial_sizing.py
+atlas\market_data\router.py
+atlas\market_data\sentiment.py
+atlas\market_data\snapshot.py
+atlas\market_data\__init__.py
+atlas\operations\friday.py
+atlas\operations\__init__.py
+atlas\trading\futures_risk.py
+atlas\trading\kill_switch.py
+atlas\trading\ledger.py
+atlas\trading\models.py
+atlas\trading\portfolio_risk.py
+atlas\trading\positions.py
+atlas\trading\position_sizing.py
+atlas\trading\risk.py
+atlas\trading\scenario_optimizer.py
+atlas\trading\signals.py
+atlas\trading\strategy_plans.py
+atlas\trading\__init__.py
+atlas\ui\live_scan_state.py
+atlas\ui\neural_map.py
+atlas\ui\neural_scene.py
+atlas\ui\paper_trading_panel.py
+atlas\ui\timezone.py
+atlas\ui\validation_panel.py
+atlas\ui\static\three_neural_bundle.js
+core\exchange.py
+core\__init__.py
+docs\PROJECT_STATUS_AUDIT.md
+logs\streamlit.err.log
+logs\streamlit.out.log
+scripts\doctor.ps1
+scripts\start.ps1
+scripts\status.ps1
+scripts\stop.ps1
+tests\test_agent_performance.py
+tests\test_agent_replay.py
+tests\test_ai_router.py
+tests\test_analysis_engine.py
+tests\test_audit_checkpoint.py
+tests\test_backtest_provider.py
+tests\test_bybit_market_data.py
+tests\test_bybit_snapshot_assembler.py
+tests\test_chartanalyzer_adapter.py
+tests\test_chief_intelligence.py
+tests\test_config.py
+tests\test_consensus_independence.py
+tests\test_consensus_stability.py
+tests\test_decision_history.py
+tests\test_decision_snapshot.py
+tests\test_decision_validation.py
+tests\test_drawdown.py
+tests\test_early_warning.py
+tests\test_equity_curve.py
+tests\test_exchange_guard.py
+tests\test_final_adjudicator.py
+tests\test_friday_operations.py
+tests\test_funding_coverage.py
+tests\test_futures_risk.py
+tests\test_futures_snapshot.py
+tests\test_futures_stress.py
+tests\test_kill_switch.py
+tests\test_ledger.py
+tests\test_live_scan_state.py
+tests\test_local_dashboard_config.py
+tests\test_market_data_router.py
+tests\test_neural_map.py
+tests\test_neural_scene.py
+tests\test_nobitex_market_data.py
+tests\test_nobitex_scanner.py
+tests\test_okx_market_data.py
+tests\test_okx_ohlcv_pagination.py
+tests\test_orchestrator.py
+tests\test_paper_trading_panel.py
+tests\test_portfolio_risk.py
+tests\test_position_sizing.py
+tests\test_price_engine.py
+tests\test_rial_sizing.py
+tests\test_safety.py
+tests\test_scenario_optimizer.py
+tests\test_sentiment.py
+tests\test_specialists.py
+tests\test_strategies.py
+tests\test_strategy_plans.py
+tests\test_timezone.py
+tests\test_trading_system.py
+tests\test_validation_engine.py
+tests\test_validation_panel.py
+tests\test_validation_panel_render.py
+tests\test_walk_forward_selection.py
+
+=== requirements.txt ===
+streamlit>=1.40,<2
+ccxt>=4.4,<5
+pandas>=2.2,<3
+ta>=0.11,<1
+python-dotenv>=1.0,<2
+pytest>=8,<9
+
+=== pyproject.toml ===
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.per-file-ignores]
+"app.py" = ["E501"]
+"atlas/ui/neural_map.py" = ["E501"]
+"atlas/ui/neural_scene.py" = ["E501"]
+
+=== .streamlit\config.toml ===
+[server]
+address = "127.0.0.1"
+headless = true
+port = 8501
+enableCORS = true
+corsAllowedOrigins = ["http://localhost:8501", "http://127.0.0.1:8501"]
+enableXsrfProtection = true
+allowedHosts = ["localhost", "127.0.0.1"]
+
+[browser]
+gatherUsageStats = false
+
+=== README.md ===
+# Atlas Trading AI
+
+**Futures research, market intelligence, backtesting, and paper simulation**
+
+Atlas Trading AI is a modular, Windows-friendly research dashboard for cryptocurrency derivatives. It combines public market-data adapters, deterministic specialist analysis, data-quality gates, risk checks, backtesting, and a virtual paper-trading journal.
+
+> **Risk notice:** Experimental research softwareâ€”not financial advice, a broker, or a production trading system. No signal accuracy or returns are guaranteed. Live exchange order execution is disabled.
+
+## Features
+- 15 deterministic specialists with role-specific assessments. These are rule-based modules, not 15 independent LLMs.
+- Weighted research consensus, quorum/margin checks, veto-first risk and data-quality gates, independent adjudication.
+- Public derivatives context: funding, open interest, order book, liquidation snapshots, sentiment and instrument tiers when supported.
+- Modular market-data adapters: OKX linear swaps, Bybit public spot/linear, and Nobitex public spot.
+- Nobitex scanner ranks markets within quote-currency groups; RLS and USDT turnover are not directly compared.
+- Price comparison primitives reject stale, duplicate, incompatible-unit and incompatible-market quotes.
+- Candle-based backtesting and rolling walk-forward research with fees, slippage and funding inputs.
+- Paper positions, simulated fills, fixed virtual sizing, SQLite trade/event journal.
+- Streamlit dashboard with research scan, charts, specialist telemetry and manual scans.
+
+## Safety and limitations
+- Binance is intentionally excluded.
+- Nobitex integration is Spot-only. No Nobitex futures capability is assumed.
+- Public market-data adapters do not require API credentials.
+- Live execution safety defaults are DRY_RUN=True and LIVE_TRADING_ENABLED=False. Live order requests are rejected.
+- Paper trading does not call exchange order endpoints.
+- Research/paper interfaces do not read exchange wallets, account equity, deposits or live positions.
+- Paper size is fixed virtual quote notional, not account-derived.
+- The historical backtest does not replay the complete live 15-specialist consensus and all historical derivatives evidence.
+- Data coverage, fees, slippage, contract rules, and provider reliability can materially change results. Passing tests is not evidence of profitability.
+
+## Requirements
+- Windows 10/11 (native Windows setup is the quick-start path)
+- Python 3.12
+- Internet access for public market-data endpoints
+- Docker and WSL are not required
+
+## Quick start (PowerShell)
+Clone and run from the repository root:
+
+    git clone https://github.com/sahandmqdm-dot/AtlasTrading.git
+    cd AtlasTrading
+    py -3.12 -m venv .venv
+    .\.venv\Scripts\Activate.ps1
+    python -m pip install --upgrade pip
+    pip install -r requirements.txt
+    Copy-Item .env.example .env
+
+Replace the sample APP_SECRET in .env with a long, unique local secret. Never commit .env or credentials.
+
+Start the dashboard:
+
+    streamlit run app.py
+
+Streamlit prints a local URL (typically http://localhost:8501).
+
+## Configuration
+Review .env.example. Main settings include APP_ENV, APP_SECRET, safety flags, provider selection, data-freshness threshold, optional ChartAnalyzer integration and optional AI advisory routing (disabled by default).
+
+Do not expose the dashboard to the public internet without authentication, TLS, rate limiting, secrets management, monitoring and a deployment security review.
+
+## Provider scope
+| Provider | Adapter scope |
+|---|---|
+| OKX | Public derivatives data; supported endpoints depend on instrument/region |
+| Bybit | Public Spot/linear data; network availability varies |
+| Nobitex | Public Spot ticker, order book, symbols, candles and scanner |
+| Alternative.me | Broad-market Fear & Greed index, not asset-specific |
+
+Capabilities must be verified per provider/instrument. Missing or stale critical data should block/downgrade analysis rather than be guessed.
+
+## Architecture
+- app.py: Streamlit dashboard
+- atlas/agents: 15 deterministic specialists and orchestration
+- atlas/analysis: consensus, validation, adjudication and history
+- atlas/ai: optional advisory router (disabled by default)
+- atlas/backtesting: backtest and walk-forward engines
+- atlas/execution: paper executor
+- atlas/market_data: public provider adapters and market scanner
+- atlas/trading: signals, risk, sizing, paper positions and ledger
+- atlas/ui: dashboard visualizations
+- core: execution safety boundary
+- tests: automated tests
+
+## Development checks
+Run these in the activated virtual environment:
+
+    python -m pytest -q
+    ruff check .
+    python -m compileall -q atlas core app.py
+    git diff --check
+
+CI runs on Windows/Python 3.12. Tests use deterministic fixtures and mocked providers; passing tests do not imply provider availability or strategy profitability.
+
+## Contributing and security
+See CONTRIBUTING.md and SECURITY.md before proposing changes or reporting vulnerabilities.
+
+## Project status
+Active development. APIs, research logic and data coverage may change. This baseline is intended for local research and paper simulation.
+
+## License
+No open-source license has been selected. Until a license is added, no open-source reuse rights are granted. Please contact the maintainer for permission.
+## Research Engine Updates
+
+- Candle-close Equity Curve snapshots track realized/unrealized PnL, cumulative fees/funding, peak equity and drawdown.
+- Walk-forward candidate selection uses normalized return, capped profit factor, bounded per-trade Sharpe and drawdown penalties, with a minimum training trade preference.
+- Futures stress scenarios cover adverse price gaps, funding shocks, liquidity-scaled slippage, estimated fees and liquidation-price crossings.
+- The dashboard includes an interactive isolated-futures stress panel; scenarios are hypothetical and send no orders.
+
+## Stress and equity-model limitations
+
+Equity snapshots are candle-close based. OHLC candles cannot reliably reconstruct intrabar high/low ordering, so this is not an intrabar liquidation simulator. Futures stress outputs are sensitivity estimates for isolated linear contracts and are not exchange liquidation quotes or live mark-price checks.
+- Continuous market scanning is disabled by default; enable it explicitly to avoid unnecessary provider polling or repeated requests when feeds are unavailable.
+- Explicit paper-entry buttons are gated by a fresh Mark Price, exchange risk tiers, data quality and adjudicator direction; paper stops/targets are checked only on fresh dashboard scans.
+
+
+## Scenario Optimization Engine v1
+
+`atlas.trading.scenario_optimizer` provides a deterministic SHORT-only 1H benchmark for comparing aggressive, pullback and breakdown plans. It validates candle integrity, symbol/timeframe consistency, duplicate timestamps and gaps; calculates ATR and prior swing structure; derives a structural stop above the greater of prior swing high and supplied resistance; computes three support targets, weighted R:R, and cost-aware position size from a fixed account-risk budget.
+
+The engine is a research calculator only: `authorization` remains `WAIT`, and it has no exchange/order interface. The caller must validate source provenance, live freshness, mark price, contract specifications, funding and market-data quality before presenting a live-market assessment. The supplied resistance/support levels are hypotheses, not automatically discovered levels. R:R does not model fill probability, partial-fill behavior, gap-through-stop losses or liquidation mechanics.
+
+Benchmark fixture: ZEC/USDT, 1h, SHORT; draft Entry 756, SL 768.09, TP2 731.81; resistance 780-800; supports 750/731/703; risk budget 0.5% of 10,000 quote-currency equity. The fixture tests the optimizer mechanics, not current ZEC market conditions or profitability.
+
+=== atlas\config.py ===
+"""Application configuration with fail-safe trading defaults."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from urllib.parse import urlparse
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def _as_bool(value: str | None, default: bool) -> bool:
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    app_env: str = os.getenv("APP_ENV", "development")
+    app_secret: str = os.getenv("APP_SECRET", "")
+    dry_run: bool = _as_bool(os.getenv("DRY_RUN"), True)
+    live_trading_enabled: bool = _as_bool(os.getenv("LIVE_TRADING_ENABLED"), False)
+    market_data_provider: str = os.getenv("MARKET_DATA_PROVIDER", "nobitex_spot").lower()
+    futures_market_data_provider: str = os.getenv("FUTURES_MARKET_DATA_PROVIDER", "okx").lower()
+    max_market_data_age_seconds: int = int(os.getenv("MAX_MARKET_DATA_AGE_SECONDS", "120"))
+    okx_api_base_url: str = os.getenv("OKX_API_BASE_URL", "https://www.okx.com").rstrip("/")
+    chartanalyzer_enabled: bool = _as_bool(os.getenv("CHARTANALYZER_ENABLED"), False)
+    chartanalyzer_base_url: str = os.getenv(
+        "CHARTANALYZER_BASE_URL", "http://127.0.0.1:8000"
+    ).rstrip("/")
+    chartanalyzer_timeout_seconds: float = float(os.getenv("CHARTANALYZER_TIMEOUT_SECONDS", "3"))
+    chartanalyzer_readonly_token: str = os.getenv("CHARTANALYZER_READONLY_TOKEN", "")
+
+    def validate(self) -> None:
+        parsed_okx_url = urlparse(self.okx_api_base_url)
+        if (
+            parsed_okx_url.scheme != "https"
+            or not parsed_okx_url.hostname
+            or parsed_okx_url.username
+            or parsed_okx_url.password
+            or parsed_okx_url.query
+            or parsed_okx_url.fragment
+        ):
+            raise ValueError("OKX_API_BASE_URL must be a valid HTTPS base URL")
+        if self.market_data_provider not in {"nobitex_spot", "mock"}:
+            raise ValueError("MARKET_DATA_PROVIDER must be nobitex_spot or mock")
+        if self.futures_market_data_provider not in {"okx", "bybit_linear", "mock"}:
+            raise ValueError("FUTURES_MARKET_DATA_PROVIDER must be okx, bybit_linear or mock")
+        if self.chartanalyzer_timeout_seconds <= 0:
+            raise ValueError("CHARTANALYZER_TIMEOUT_SECONDS must be positive")
+        if self.max_market_data_age_seconds <= 0:
+            raise ValueError("MAX_MARKET_DATA_AGE_SECONDS must be positive")
+        if self.chartanalyzer_readonly_token and len(self.chartanalyzer_readonly_token) < 32:
+            raise ValueError("CHARTANALYZER_READONLY_TOKEN must be at least 32 characters")
+        if self.live_trading_enabled:
+            raise ValueError(
+                "LIVE_TRADING_ENABLED=true is prohibited: this application is research/paper-only."
+            )
+        if not self.dry_run:
+            raise ValueError("DRY_RUN=false is prohibited in this release.")
+
+
+settings = Settings()
+settings.validate()
+
+=== atlas\safety.py ===
+"""Central safety gates. No live execution is supported."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class Decision(StrEnum):
+    HOLD = "HOLD"
+    REJECT = "REJECT"
+    PAPER_ONLY = "PAPER_ONLY"
+
+
+@dataclass(frozen=True, slots=True)
+class SafetyCheck:
+    allowed: bool
+    decision: Decision
+    reasons: tuple[str, ...]
+
+
+def evaluate_data_quality(
+    *,
+    is_valid: bool,
+    is_stale: bool,
+    is_supported: bool,
+    source_is_mock: bool = False,
+) -> SafetyCheck:
+    reasons: list[str] = []
+    if not is_valid:
+        reasons.append("critical market data is invalid")
+    if is_stale:
+        reasons.append("critical market data is stale")
+    if not is_supported:
+        reasons.append("provider does not support this market/instrument capability")
+    if source_is_mock:
+        reasons.append("mock data is development-only and cannot authorize a signal")
+
+    if reasons:
+        return SafetyCheck(False, Decision.HOLD, tuple(reasons))
+    return SafetyCheck(True, Decision.PAPER_ONLY, ())
+
+
+def live_execution_check() -> SafetyCheck:
+    """Always deny live execution in this research-only release."""
+    return SafetyCheck(
+        False,
+        Decision.REJECT,
+        ("live order execution is not implemented or permitted",),
+    )
+
+=== ENV KEYS (VALUES REDACTED) ===
+APP_ENV=<REDACTED>
+APP_SECRET=<REDACTED>
+DRY_RUN=<REDACTED>
+LIVE_TRADING_ENABLED=<REDACTED>
+CHARTANALYZER_ENABLED=<REDACTED>
+CHARTANALYZER_BASE_URL=<REDACTED>
+CHARTANALYZER_TIMEOUT_SECONDS=<REDACTED>
+MARKET_DATA_PROVIDER=<REDACTED>
+FUTURES_MARKET_DATA_PROVIDER=<REDACTED>
+MAX_MARKET_DATA_AGE_SECONDS=<REDACTED>
+CHARTANALYZER_READONLY_TOKEN=<REDACTED>

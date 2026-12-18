@@ -1,0 +1,11 @@
+[server]
+address = "127.0.0.1"
+headless = true
+port = 8501
+enableCORS = true
+corsAllowedOrigins = ["http://localhost:8501", "http://127.0.0.1:8501"]
+enableXsrfProtection = true
+allowedHosts = ["localhost", "127.0.0.1"]
+
+[browser]
+gatherUsageStats = false

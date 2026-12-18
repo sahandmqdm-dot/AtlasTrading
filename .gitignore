@@ -25,7 +25,7 @@ credentials.json
 
 # Local data and logs
 data/
-runtime/*.pid
+runtime/
 cache/
 logs/
 *.log
@@ -41,3 +41,18 @@ Thumbs.db
 # Local agent skill installations
 .agents/
 .claude/
+
+# Local recovery snapshots and Android import staging (never commit as source)
+/backups/
+/incoming/
+/AtlasAndroidSource.zip
+# Local recovery copies are retained on disk, never versioned
+*.bak
+*.bak-*
+*.backup
+*.backup-*
+*.before
+*.pre_*
+*.old
+*.bak_*
+*.backup_*

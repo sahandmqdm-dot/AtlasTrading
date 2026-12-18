@@ -29,3 +29,7 @@ jobs:
         env:
           APP_SECRET: ci-test-secret-not-for-production
         run: python -m pytest -q
+      - name: Compile
+        run: python -m compileall -q atlas core app.py
+      - name: Verify patch whitespace
+        run: git diff --check

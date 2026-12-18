@@ -8,6 +8,22 @@ from atlas.analysis.engine import analyze_candles
 from atlas.market_data.base import OHLCV
 
 
+@pytest.fixture(autouse=True)
+def isolate_decision_journal(tmp_path, monkeypatch):
+    """Never let fixture-based engine tests append to the operator journal."""
+    import atlas.analysis.engine as engine
+
+    original_save_snapshot = engine.save_snapshot
+
+    def save_to_test_journal(**kwargs):
+        return original_save_snapshot(
+            **kwargs,
+            database=tmp_path / "decision_history.sqlite3",
+        )
+
+    monkeypatch.setattr(engine, "save_snapshot", save_to_test_journal)
+
+
 def _candles(*, source: str = "okx", count: int = 80) -> list[OHLCV]:
     start = datetime(2026, 1, 1, tzinfo=UTC)
     rows = []
@@ -38,6 +54,7 @@ def test_engine_runs_all_fifteen_agents_without_wallet_balance_veto():
     assert scan.source == "okx"
     assert scan.consensus.side == SignalSide.LONG
     assert scan.consensus.veto is False
+    assert scan.directional_signal.direction.value == "LONG"
     portfolio = next(item for item in scan.agent_results if item.agent == "portfolio_manager")
     assert portfolio.veto is False
     assert "wallet balances are isolated" in portfolio.reasons[0]
@@ -53,6 +70,28 @@ def test_wallet_balance_fields_are_rejected_from_market_metrics():
         )
 
 
+def test_data_age_is_measured_from_confirmed_candle_close():
+    rows = _candles()
+    scan = analyze_candles(
+        rows,
+        now=rows[-1].timestamp + timedelta(minutes=27),
+        max_age_seconds=16 * 60,
+    )
+    assert scan.data_age_seconds == pytest.approx(12 * 60)
+    assert scan.data_quality.allowed is True
+
+
+def test_confirmed_candle_stale_after_close_grace_period():
+    rows = _candles()
+    scan = analyze_candles(
+        rows,
+        now=rows[-1].timestamp + timedelta(minutes=32),
+        max_age_seconds=16 * 60,
+    )
+    assert scan.data_age_seconds == pytest.approx(17 * 60)
+    assert scan.data_quality.allowed is False
+
+
 def test_stale_candles_do_not_pass_quality_gate():
     rows = _candles()
     scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(hours=2))
@@ -61,6 +100,10 @@ def test_stale_candles_do_not_pass_quality_gate():
     assert scan.data_quality.decision.value == "HOLD"
     assert scan.consensus.veto is True
     assert len(scan.agent_results) == 15
+    assert scan.final_decision is not None
+    assert scan.final_decision.side == "HOLD"
+    assert scan.final_decision.status == "VETO"
+    assert any("data_quality" in item for item in scan.final_decision.evidence_against)
 
 
 def test_too_few_candles_rejected():
@@ -109,6 +152,27 @@ def test_live_derivatives_metrics_reach_their_specialist_agents():
     assert "historical change unavailable" in by_name["open_interest"].reasons[0]
 
 
+def test_historical_open_interest_and_global_sentiment_reach_specialists():
+    rows = _candles()
+    scan = analyze_candles(
+        rows,
+        now=rows[-1].timestamp + timedelta(seconds=10),
+        market_metrics={
+            "open_interest": 1234.5,
+            "open_interest_change_pct": 2.4,
+            "sentiment_score": 0.8,
+            "exchange_maintenance_margin_rate": 0.004,
+            "exchange_initial_margin_rate": 0.01,
+            "exchange_risk_tier": 1,
+        },
+    )
+    by_name = {result.agent: result for result in scan.agent_results}
+    assert by_name["open_interest"].side == SignalSide.LONG
+    assert by_name["sentiment"].side == SignalSide.LONG
+    assert scan.context["open_interest_change_pct"] == pytest.approx(2.4)
+    assert scan.context["exchange_maintenance_margin_rate"] == pytest.approx(0.004)
+
+
 def test_invalid_derivatives_metric_is_rejected():
     rows = _candles()
     with pytest.raises(ValueError, match="outside valid range"):
@@ -117,3 +181,174 @@ def test_invalid_derivatives_metric_is_rejected():
             now=rows[-1].timestamp + timedelta(seconds=10),
             market_metrics={"order_flow_imbalance": 2.0},
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("open", Decimal("NaN"), "non-finite"),
+        ("high", Decimal("Infinity"), "non-finite"),
+        ("low", Decimal("0"), "inconsistent"),
+        ("volume", Decimal("-1"), "inconsistent"),
+        ("high", Decimal("1"), "inconsistent"),
+    ],
+)
+def test_engine_rejects_nonfinite_or_inconsistent_ohlcv(field, value, message):
+    rows = _candles()
+    last = rows[-1]
+    values = {
+        "timestamp": last.timestamp,
+        "open": last.open,
+        "high": last.high,
+        "low": last.low,
+        "close": last.close,
+        "volume": last.volume,
+        "symbol": last.symbol,
+        "timeframe": last.timeframe,
+        "source": last.source,
+    }
+    values[field] = value
+    rows[-1] = OHLCV(**values)
+    with pytest.raises(ValueError, match=message):
+        analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=1))
+
+
+def test_future_dated_candles_are_rejected():
+    rows = _candles()
+    with pytest.raises(ValueError, match="future timestamp"):
+        analyze_candles(rows, now=rows[-1].timestamp - timedelta(seconds=10))
+
+
+def test_large_missing_candle_gap_fails_data_quality_closed():
+    rows = _candles()
+    gap_index = 40
+    for index in range(gap_index, len(rows)):
+        candle = rows[index]
+        rows[index] = OHLCV(
+            timestamp=candle.timestamp + timedelta(hours=2),
+            open=candle.open,
+            high=candle.high,
+            low=candle.low,
+            close=candle.close,
+            volume=candle.volume,
+            symbol=candle.symbol,
+            timeframe=candle.timeframe,
+            source=candle.source,
+        )
+    scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=1))
+
+    assert scan.data_quality.allowed is False
+    assert scan.consensus.veto is True
+    assert scan.directional_signal.valid is False
+
+
+def test_unsupported_provider_cannot_receive_final_direction():
+    rows = _candles(source="bybit")
+    scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=1))
+
+    assert scan.data_quality.allowed is False
+    assert scan.final_decision is not None
+    assert scan.final_decision.side == "HOLD"
+    assert scan.final_decision.status == "VETO"
+    assert any("data_quality" in item for item in scan.final_decision.evidence_against)
+
+
+def test_engine_emits_complete_audit_envelope_and_journals_its_identity(monkeypatch):
+    import atlas.analysis.engine as engine
+
+    captured = {}
+    monkeypatch.setattr(
+        engine,
+        "save_snapshot",
+        lambda **kwargs: captured.update(kwargs) or 77,
+    )
+    rows = _candles()
+    scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+
+    assert scan.audit is not None
+    assert scan.audit.specialist_count == 15
+    assert len(set(scan.audit.specialist_roster)) == 15
+    assert set(dict(scan.audit.execution_ms)) == set(scan.audit.specialist_roster)
+    assert all(ms >= 0 for ms in dict(scan.audit.execution_ms).values())
+    assert len(scan.audit.input_sha256) == 64
+    assert len(scan.audit.output_sha256) == 64
+    assert scan.audit.execution_mode == "READ_ONLY_RESEARCH"
+    assert scan.decision_history_id == 77
+    assert captured["context"]["audit_run_id"] == scan.audit.run_id
+    assert captured["context"]["audit_input_sha256"] == scan.audit.input_sha256
+    assert captured["context"]["audit_output_sha256"] == scan.audit.output_sha256
+
+
+def test_specialist_runtime_failure_is_a_hard_veto_and_is_audited(monkeypatch):
+    import atlas.analysis.engine as engine
+
+    agents = list(engine.build_default_agents())
+    broken = agents[2]
+
+    def fail(_context):
+        raise RuntimeError("simulated specialist crash")
+
+    monkeypatch.setattr(broken, "analyze", fail)
+    monkeypatch.setattr(engine, "build_default_agents", lambda: tuple(agents))
+    monkeypatch.setattr(engine, "save_snapshot", lambda **_kwargs: 88)
+
+    rows = _candles()
+    scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+
+    assert scan.audit is not None
+    assert scan.audit.failed_specialists == (broken.name,)
+    failed_report = next(r for r in scan.agent_results if r.agent == broken.name)
+    assert failed_report.veto is True
+    assert scan.consensus.side == SignalSide.HOLD
+    assert scan.consensus.veto is True
+    assert scan.final_decision is not None
+    assert scan.final_decision.status == "VETO"
+
+def test_engine_independence_audit_is_a_hard_gate(monkeypatch):
+    from types import SimpleNamespace
+
+    import atlas.analysis.engine as engine
+
+    monkeypatch.setattr(
+        engine,
+        "audit_consensus",
+        lambda _reports: SimpleNamespace(
+            status="REJECTED_DUPLICATE_AGENT_REPORTS",
+            independence_score=0.0,
+        ),
+    )
+    monkeypatch.setattr(engine, "save_snapshot", lambda **_kwargs: 99)
+
+    rows = _candles()
+    scan = analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+
+    assert scan.independence_audit is not None
+    assert scan.independence_audit.status == "REJECTED_DUPLICATE_AGENT_REPORTS"
+    assert scan.final_decision is not None
+    assert scan.final_decision.status == "VETO"
+    assert any("consensus_independence" in item for item in scan.final_decision.evidence_against)
+    assert scan.consensus.veto is True
+
+
+def test_engine_surfaces_specialist_execution_failure_reason(monkeypatch):
+    import atlas.analysis.engine as engine
+
+    agents = engine.build_default_agents()
+
+    class BrokenSpecialist:
+        name = agents[0].name
+
+        def analyze(self, context):
+            raise RuntimeError("controlled test failure")
+
+    monkeypatch.setattr(engine, "build_default_agents", lambda: (BrokenSpecialist(), *agents[1:]))
+    rows = _candles()
+    scan = engine.analyze_candles(rows, now=rows[-1].timestamp + timedelta(seconds=10))
+
+    failed = scan.agent_results[0]
+    assert failed.agent == "market_regime"
+    assert failed.veto is True
+    assert "RuntimeError" in failed.reasons[0]
+    assert "controlled test failure" in failed.reasons[0]
+    assert scan.audit is not None
+    assert scan.audit.failed_specialists == ("market_regime",)

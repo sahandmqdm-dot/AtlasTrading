@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -11,6 +12,11 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
+from atlas.market_data.snapshot import (
+    FundingObservation,
+    FuturesRiskTier,
+    RiskTierSnapshot,
+)
 
 _INTERVALS = {
     "1m": "1",
@@ -59,7 +65,7 @@ class BybitMarketDataProvider(MarketDataProvider):
     def capabilities(self) -> ProviderCapabilities:
         if self.market_type == "spot":
             return ProviderCapabilities(spot_ohlcv=True, spot_ticker=True)
-        return ProviderCapabilities(futures_ohlcv=True)
+        return ProviderCapabilities(futures_ohlcv=True, funding_rate=True, open_interest=True)
 
     def _get_json(self, path: str, params: dict[str, str]) -> dict:
         url = f"{self.base_url}{path}?{urlencode(params)}"
@@ -89,6 +95,41 @@ class BybitMarketDataProvider(MarketDataProvider):
             raise BybitMarketDataError(f"Bybit API error {code}: {message}")
         return payload
 
+    @staticmethod
+    def _response_provenance(
+        payload: dict, *, endpoint: str, symbol: str
+    ) -> dict[str, str | None]:
+        """Capture response-level lineage without inventing exchange timestamps."""
+        received_at = datetime.now(UTC)
+        raw_payload_hash = hashlib.sha256(
+            json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+        ).hexdigest()
+        timestamp_ms = payload.get("time")
+        observed_at: str | None = None
+        source_event_id: str | None = None
+        try:
+            parsed_timestamp = int(timestamp_ms)
+            if parsed_timestamp > 0:
+                observed_at = datetime.fromtimestamp(
+                    parsed_timestamp / 1000, tz=UTC
+                ).isoformat()
+                # The response timestamp is not an exchange-issued event ID.
+                # Keep source_event_id unset; callers may retain this clock only
+                # as response availability metadata, never as PIT event lineage.
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+        return {
+            "source_event_id": source_event_id,
+            "observed_at": observed_at,
+            "received_at": received_at.isoformat(),
+            "timestamp_precision": "ms" if observed_at is not None else None,
+            "raw_payload_hash": raw_payload_hash,
+            "endpoint": endpoint,
+            "source_timestamp_kind": "response_time" if observed_at is not None else None,
+        }
+
     def health(self) -> dict[str, str]:
         try:
             payload = self._get_json("/v5/market/time", {})
@@ -108,7 +149,281 @@ class BybitMarketDataProvider(MarketDataProvider):
                 "detail": str(exc),
             }
 
-    def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
+    def fetch_available_symbols(self) -> list[str]:
+        """List active USDT-quoted spot or USDT-settled linear instruments."""
+        symbols: set[str] = set()
+        cursor = ""
+        for _ in range(10):
+            params = {"category": self.market_type, "limit": "1000"}
+            if self.market_type == "spot":
+                params["status"] = "Trading"
+            else:
+                params["settleCoin"] = "USDT"
+            if cursor:
+                params["cursor"] = cursor
+            payload = self._get_json("/v5/market/instruments-info", params)
+            result = payload.get("result", {})
+            rows = result.get("list")
+            if not isinstance(rows, list):
+                raise BybitMarketDataError("Bybit instrument response is missing result.list")
+            for row in rows:
+                symbol = str(row.get("symbol", "")).upper()
+                if (
+                    row.get("status") == "Trading"
+                    and symbol.endswith("USDT")
+                    and re.fullmatch(r"[A-Z0-9]{5,30}", symbol)
+                ):
+                    if self.market_type == "spot" and row.get("quoteCoin") != "USDT":
+                        continue
+                    if self.market_type == "linear" and row.get("settleCoin") != "USDT":
+                        continue
+                    symbols.add(symbol)
+            next_cursor = str(result.get("nextPageCursor", "") or "")
+            if not next_cursor or next_cursor == cursor:
+                break
+            cursor = next_cursor
+        if not symbols:
+            raise BybitMarketDataError("Bybit returned no active USDT markets")
+        return sorted(symbols)
+
+    def fetch_mark_price(self, symbol: str) -> dict[str, str | Decimal]:
+        """Fetch Bybit linear mark/last/index prices with exchange timestamp."""
+        if self.market_type != "linear":
+            raise ValueError("Mark price is available only for linear futures")
+        normalized = symbol.strip().upper().replace("/", "")
+        if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized):
+            raise ValueError("symbol must contain 5-30 alphanumeric characters")
+        endpoint = "/v5/market/tickers"
+        payload = self._get_json(endpoint, {"category": "linear", "symbol": normalized})
+        provenance = self._response_provenance(
+            payload, endpoint=endpoint, symbol=normalized
+        )
+        rows = payload.get("result", {}).get("list")
+        if (
+            not isinstance(rows, list)
+            or len(rows) != 1
+            or not isinstance(rows[0], dict)
+            or rows[0].get("symbol") != normalized
+        ):
+            raise BybitMarketDataError("Bybit ticker response must contain exactly one instrument")
+        row = rows[0]
+        try:
+            mark = Decimal(str(row["markPrice"]))
+            last = Decimal(str(row["lastPrice"]))
+            index = Decimal(str(row["indexPrice"]))
+            timestamp_ms = int(payload["time"])
+            if any(not value.is_finite() or value <= 0 for value in (mark, last, index)):
+                raise ValueError("non-positive or non-finite ticker price")
+            if timestamp_ms <= 0:
+                raise ValueError("invalid exchange timestamp")
+            timestamp = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC).isoformat()
+        except (KeyError, ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            raise BybitMarketDataError(f"Invalid Bybit mark-price data: {exc}") from exc
+        return {
+            "symbol": normalized,
+            "mark_price": mark,
+            "last_price": last,
+            "index_price": index,
+            "timestamp": timestamp,
+            "source": self.name,
+            **provenance,
+        }
+
+    def fetch_current_derivatives_metrics(self, symbol: str) -> dict[str, str | Decimal]:
+        """Read current funding and open interest from the linear ticker endpoint.
+
+
+        Values retain ticker response provenance and exchange timestamp; no history
+        is synthesized and spot mode is rejected.
+        """
+        if self.market_type != "linear":
+            raise ValueError("Current derivatives metrics are available only for linear futures")
+        normalized = symbol.strip().upper().replace("/", "")
+        if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized):
+            raise ValueError("symbol must contain 5-30 alphanumeric characters")
+        endpoint = "/v5/market/tickers"
+        payload = self._get_json(endpoint, {"category": "linear", "symbol": normalized})
+        provenance = self._response_provenance(
+            payload, endpoint=endpoint, symbol=normalized
+        )
+        rows = payload.get("result", {}).get("list")
+        if not isinstance(rows, list) or len(rows) != 1 or rows[0].get("symbol") != normalized:
+            raise BybitMarketDataError(
+                "Bybit ticker response must contain exactly the requested instrument"
+            )
+        row = rows[0]
+        try:
+            funding = Decimal(str(row["fundingRate"]))
+            open_interest = Decimal(str(row["openInterest"]))
+            timestamp_ms = int(payload["time"])
+            if not funding.is_finite() or not open_interest.is_finite() or open_interest < 0:
+                raise ValueError("invalid funding rate or open interest")
+            if timestamp_ms <= 0:
+                raise ValueError("invalid ticker timestamp")
+            timestamp = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC).isoformat()
+        except (KeyError, ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            raise BybitMarketDataError(f"Invalid Bybit derivatives metrics: {exc}") from exc
+        return {
+            "symbol": normalized,
+            "funding_rate": funding,
+            "open_interest": open_interest,
+            "timestamp": timestamp,
+            "source": self.name,
+            **provenance,
+        }
+
+    def fetch_funding_observations(
+        self, symbol: str, *, limit: int = 100
+    ) -> tuple[FundingObservation, ...]:
+        """Fetch realized settlements with per-row timestamps and response lineage."""
+        if self.market_type != "linear":
+            raise ValueError("Funding history is available only for linear futures")
+        normalized = symbol.strip().upper().replace("/", "")
+        if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized):
+            raise ValueError("symbol must contain 5-30 alphanumeric characters")
+        if not 1 <= limit <= 200:
+            raise ValueError("limit must be between 1 and 200")
+        endpoint = "/v5/market/funding/history"
+        payload = self._get_json(
+            endpoint,
+            {"category": "linear", "symbol": normalized, "limit": str(limit)},
+        )
+        received_at = datetime.now(UTC)
+        response_provenance = self._response_provenance(
+            payload, endpoint=endpoint, symbol=normalized
+        )
+        response_observed_at = (
+            datetime.fromisoformat(response_provenance["observed_at"])
+            if response_provenance["observed_at"] else None
+        )
+        rows = payload.get("result", {}).get("list")
+        if not isinstance(rows, list):
+            raise BybitMarketDataError("Bybit funding response is missing result.list")
+        observations: list[FundingObservation] = []
+        seen: set[str] = set()
+        try:
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError("funding settlement row must be an object")
+                timestamp_ms = int(row["fundingRateTimestamp"])
+                rate = Decimal(str(row["fundingRate"]))
+                if timestamp_ms <= 0 or not rate.is_finite():
+                    raise ValueError("invalid funding settlement row")
+                observed_at = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
+                timestamp = observed_at.isoformat()
+                if timestamp in seen:
+                    raise ValueError("duplicate funding settlement timestamp")
+                seen.add(timestamp)
+                # Derived row key, not an exchange-issued event identifier.
+                source_event_id = f"bybit:linear:{normalized}:funding-settlement:{timestamp_ms}"
+                observations.append(
+                    FundingObservation(
+                        provider=self.name,
+                        symbol=normalized,
+                        rate=rate,
+                        observed_at=observed_at,
+                        received_at=received_at,
+                        source_event_id=source_event_id,
+                        timestamp_precision="ms",
+                        raw_payload_hash=response_provenance["raw_payload_hash"],
+                        response_observed_at=response_observed_at,
+                    )
+                )
+        except (KeyError, ValueError, TypeError, InvalidOperation, OverflowError) as exc:
+            raise BybitMarketDataError(f"Invalid Bybit funding data: {exc}") from exc
+        return tuple(observations)
+
+    def fetch_funding_rate_history(self, symbol: str, *, limit: int = 100) -> dict[str, float]:
+        """Backward-compatible mapping view over provenance-rich funding observations."""
+        return {
+            observation.observed_at.isoformat(): float(observation.rate)
+            for observation in self.fetch_funding_observations(symbol, limit=limit)
+        }
+
+    def fetch_risk_tier_snapshot(self, symbol: str) -> RiskTierSnapshot:
+        """Fetch authoritative Bybit linear risk-limit tiers for one contract."""
+        if self.market_type != "linear":
+            raise ValueError("Risk tiers are available only for linear futures")
+        normalized = symbol.strip().upper().replace("/", "")
+        if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized):
+            raise ValueError("symbol must contain 5-30 alphanumeric characters")
+        endpoint = "/v5/market/risk-limit"
+        payload = self._get_json(
+            endpoint,
+            {"category": "linear", "symbol": normalized},
+        )
+        received_at = datetime.now(UTC)
+        raw_payload_hash = hashlib.sha256(
+            json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+        ).hexdigest()
+        result = payload.get("result", {})
+        rows = result.get("list") if isinstance(result, dict) else None
+        if not isinstance(rows, list) or not rows:
+            raise BybitMarketDataError("Bybit returned no risk tiers")
+        try:
+            selected = [
+                row for row in rows if isinstance(row, dict) and row.get("symbol") == normalized
+            ]
+            if not selected:
+                raise ValueError("risk tiers do not match the requested symbol")
+            selected.sort(key=lambda row: int(row["id"]))
+            tiers: list[FuturesRiskTier] = []
+            floor = Decimal("0")
+            previous_id = 0
+            for row in selected:
+                tier_id = int(row["id"])
+                cap = Decimal(str(row["riskLimitValue"]))
+                mmr = Decimal(str(row["maintenanceMargin"]))
+                deduction = Decimal(str(row["mmDeduction"]))
+                leverage = Decimal(str(row["maxLeverage"]))
+                if tier_id <= previous_id:
+                    raise ValueError("risk tier IDs are not strictly increasing")
+                if not cap.is_finite() or cap <= floor:
+                    raise ValueError("risk tier notional caps are invalid or unordered")
+                if not mmr.is_finite() or not Decimal("0") < mmr < Decimal("1"):
+                    raise ValueError("risk tier maintenance margin is invalid")
+                if not deduction.is_finite() or deduction < 0:
+                    raise ValueError("risk tier maintenance deduction is invalid")
+                if not leverage.is_finite() or leverage <= 0:
+                    raise ValueError("risk tier maximum leverage is invalid")
+                tiers.append(
+                    FuturesRiskTier(
+                        tier=tier_id,
+                        min_notional=floor,
+                        max_notional=cap,
+                        maintenance_margin_rate=mmr,
+                        max_leverage=leverage,
+                        source=self.name,
+                        maintenance_margin_deduction=deduction,
+                    )
+                )
+                floor = cap
+                previous_id = tier_id
+            # Bybit's risk-limit response currently supplies no authoritative
+            # observation timestamp. Do not substitute local receipt time.
+            return RiskTierSnapshot(
+                provider=self.name,
+                symbol=normalized,
+                tiers=tuple(tiers),
+                observed_at=None,
+                received_at=received_at,
+                source_event_id=None,
+                raw_payload_hash=raw_payload_hash,
+                endpoint=endpoint,
+            )
+        except (KeyError, ValueError, TypeError, InvalidOperation, ArithmeticError) as exc:
+            raise BybitMarketDataError(f"Invalid Bybit risk-tier data: {exc}") from exc
+
+    def fetch_risk_tiers(self, symbol: str) -> tuple[FuturesRiskTier, ...]:
+        """Backward-compatible tier tuple; use fetch_risk_tier_snapshot for lineage."""
+        return self.fetch_risk_tier_snapshot(symbol).tiers
+
+    def fetch_ohlcv(
+        self, symbol: str, timeframe: str, limit: int = 200, *,
+        start_time_ms: int | None = None, end_time_ms: int | None = None,
+    ) -> list[OHLCV]:
         normalized_symbol = symbol.strip().upper().replace("/", "")
         if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized_symbol):
             raise ValueError("symbol must contain 5-30 alphanumeric characters")
@@ -117,15 +432,28 @@ class BybitMarketDataProvider(MarketDataProvider):
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
 
-        payload = self._get_json(
-            "/v5/market/kline",
-            {
-                "category": self.market_type,
-                "symbol": normalized_symbol,
-                "interval": _INTERVALS[timeframe],
-                "limit": str(limit),
-            },
-        )
+        for label, value in (("start_time_ms", start_time_ms), ("end_time_ms", end_time_ms)):
+            if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value <= 0):
+                raise ValueError(f"{label} must be a positive integer Unix-millisecond timestamp")
+        if start_time_ms is not None and end_time_ms is not None and start_time_ms > end_time_ms:
+            raise ValueError("start_time_ms must not exceed end_time_ms")
+        params = {
+            "category": self.market_type,
+            "symbol": normalized_symbol,
+            "interval": _INTERVALS[timeframe],
+            "limit": str(limit),
+        }
+        if start_time_ms is not None:
+            params["start"] = str(start_time_ms)
+        if end_time_ms is not None:
+            params["end"] = str(end_time_ms)
+        payload = self._get_json("/v5/market/kline", params)
+        received_at = datetime.now(UTC)
+        raw_payload_hash = hashlib.sha256(
+            json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode("utf-8")
+        ).hexdigest()
         rows = payload.get("result", {}).get("list")
         if not isinstance(rows, list):
             raise BybitMarketDataError("Bybit kline response is missing result.list")
@@ -155,6 +483,13 @@ class BybitMarketDataProvider(MarketDataProvider):
                         symbol=normalized_symbol,
                         timeframe=timeframe,
                         source="bybit",
+                        source_event_id=(
+                            f"bybit:{self.market_type}:{normalized_symbol}:"
+                            f"{_INTERVALS[timeframe]}:{int(row[0])}"
+                        ),
+                        received_at=received_at,
+                        timestamp_precision="ms",
+                        raw_payload_hash=raw_payload_hash,
                     )
                 )
         except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
