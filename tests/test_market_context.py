@@ -54,6 +54,7 @@ def test_context_serialization_is_explicit_and_json_friendly():
     assert payload["capabilities"]["derivatives_risk"] is False
     assert payload["provider_routes"]["spot_ohlcv"] == ["nobitex"]
     assert payload["provider_routes"]["spot_ticker"] == ["nobitex", "ramzinex"]
+    assert payload["provider_routes"]["order_book"] == ["nobitex"]
 
 
 def test_spot_usdt_provider_scope_is_nobitex_only():
@@ -61,11 +62,9 @@ def test_spot_usdt_provider_scope_is_nobitex_only():
     assert ctx.provider_scope == ("nobitex",)
 
 
-def test_ramzinex_ohlcv_is_not_claimed_by_market_context():
-    # Ramzinex may be a ticker/order-book fallback, but not a candle source.
+def test_ramzinex_routes_only_to_implemented_ticker_capability():
     ctx = MarketContext.create("SPOT_IRT", "BTCIRT")
-    assert ctx.supports_spot_ohlcv is True  # via Nobitex, not every provider
-    assert "ramzinex" in ctx.provider_scope
     routes = dict(ctx.provider_routes)
-    assert routes["spot_ohlcv"] == ("nobitex",)
     assert routes["spot_ticker"] == ("nobitex", "ramzinex")
+    assert routes["spot_ohlcv"] == ("nobitex",)
+    assert routes["order_book"] == ("nobitex",)
