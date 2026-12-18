@@ -102,3 +102,31 @@ For each ecosystem release:
 3. Run the clean-machine acceptance tests.
 4. Tag the manifest commit and publish a release note with the three pinned SHAs.
 5. Keep the prior lock manifest and database backup until rollback validation is complete.
+
+## Local workspace audit (2026-12-18)
+
+The Windows primary workspaces were inspected read-only on `F:\TradingProjects`. The three primary working trees were clean, but they do not all point at the current GitHub baseline:
+
+- Atlas local `main` is `ac2ed56579cbe3fb5540cd7e2cdee387b067a7df`, three documentation commits behind GitHub `main`.
+- APEX local `main` is `85842d452a76984ad55328559ef8b6b1b221d5a9`, five documentation commits behind GitHub `main`.
+- ChartAnalyzer local `feature/windows-native-runtime` is `da56eb1e7bed51d768247d88eeb655b31fad651d`; it is 372 commits ahead and five commits behind the current GitHub `main`. PR #84 therefore remains a review item, not an automatic merge.
+
+### Additional local components requiring a separate publication decision
+
+- `Trading-Market-Data-Contracts` contains draft exchange-neutral schemas, documentation, package skeleton and contract tests. Its Git directory is unborn (zero tracked files, 14 untracked files). It is a candidate for its own repository, but schemas must first be mapped to actual Atlas API payloads and validated by APEX and ChartAnalyzer.
+- `FuturesForecastEngine` is a separate research-only component, not yet integrated with APEX. Its directory contains source/tests plus local SQLite archives and CSV research data. Source and research data must be separated before publication.
+- `QuantCommandCenter` is a local dashboard/command-center component with extensive backups and runtime material. It needs security and scope review before publication; do not upload browser profiles, caches, logs, runtime state, backups or secrets.
+
+### Android source recovery
+
+The detached `AtlasTrading-MobileBase` worktree remains preserved. Its branch has five commits not in the current Atlas main and is behind main by fifteen commits. The validated `MarketContext` contract was selectively extracted into Atlas PR #6. The legacy `mobile_server.py` and incompatible `provider_snapshot.py` were not copied wholesale.
+
+The `AtlasAndroidSource.zip` archive includes developer caches such as `.pytest_cache` and `.ruff_cache`; it is not accepted as a clean migration artifact. Rebuild Android deployment assets from reviewed source and a reproducible manifest instead.
+
+### Current migration blockers
+
+- The local primary repos need a fast-forward-only update to the latest reviewed GitHub baselines after preserving the current clean heads.
+- ChartAnalyzer PR #84 requires a complete deletion inventory, parity review, security review, and full test/build validation before any merge.
+- Additional local components must be explicitly classified as first-class ecosystem repositories or archived research tools before they are added to the release lock.
+- Runtime databases and market-history datasets need a separate consistent backup/restore pipeline and checksum manifest.
+
