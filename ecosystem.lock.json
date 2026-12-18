@@ -1,0 +1,150 @@
+{
+  "manifest_version": 1,
+  "bundle_name": "Trading Ecosystem",
+  "snapshot_date": "2026-12-18",
+  "snapshot_status": "github-main-baseline-pinned-local-parity-not-yet-certified",
+  "architecture": {
+    "system_of_record": "AtlasTrading",
+    "market_data_authority": "AtlasTrading",
+    "consumers": [
+      "APEX-Quant",
+      "ChartAnalyzer"
+    ],
+    "policy": "Downstream projects consume Atlas contracts and must not create competing canonical market-data collectors."
+  },
+  "repositories": {
+    "atlas": {
+      "repository": "sahandmqdm-dot/AtlasTrading",
+      "url": "https://github.com/sahandmqdm-dot/AtlasTrading",
+      "visibility": "public",
+      "default_branch": "main",
+      "ref": "b705abba31f1f30ba9ee07e36239ea4ac862c1ab",
+      "role": "Central market-data infrastructure, validation, shared API and Clock Authority."
+    },
+    "apex": {
+      "repository": "sahandmqdm-dot/APEX-Quant",
+      "url": "https://github.com/sahandmqdm-dot/APEX-Quant",
+      "visibility": "private",
+      "default_branch": "main",
+      "ref": "253f0d1ca373322d4494fb88f26c0735a8bf4466",
+      "role": "Quant research and strategy consumer of Atlas data contracts."
+    },
+    "chart_analyzer": {
+      "repository": "sahandmqdm-dot/ChartAnalyzer",
+      "url": "https://github.com/sahandmqdm-dot/ChartAnalyzer",
+      "visibility": "public",
+      "default_branch": "main",
+      "ref": "a55345af5e526ef504b641a70921d9f134f77d85",
+      "role": "Chart analysis consumer of Atlas data contracts."
+    }
+  },
+  "unmerged_work": [
+    {
+      "repository": "sahandmqdm-dot/AtlasTrading",
+      "pull_request": 6,
+      "url": "https://github.com/sahandmqdm-dot/AtlasTrading/pull/6",
+      "status": "open",
+      "included_in_pinned_baseline": false
+    },
+    {
+      "repository": "sahandmqdm-dot/ChartAnalyzer",
+      "pull_request": 84,
+      "url": "https://github.com/sahandmqdm-dot/ChartAnalyzer/pull/84",
+      "status": "draft",
+      "included_in_pinned_baseline": false
+    }
+  ],
+  "runtime_data_policy": {
+    "databases": "Back up separately using a documented, consistent SQLite backup procedure; do not commit live database files to source repositories.",
+    "secrets": "Never store API keys, tokens, private keys, passwords, or populated .env files in Git.",
+    "machine_state": "Capture sanitized environment and service configuration separately from credentials.",
+    "market_history": "Version data schemas and provide export/import or restore tooling; do not assume Git is a time-series database."
+  },
+  "safety": {
+    "default_execution_mode": "DRY_RUN",
+    "live_order_submission": "disabled unless separately reviewed and explicitly authorized",
+    "kill_switch": "required",
+    "exchange_policy": "No Binance integration."
+  },
+  "certification": {
+    "github_ci": {
+      "atlas": "success",
+      "apex": "success",
+      "chart_analyzer": "success"
+    },
+    "local_workspace_parity": "not_yet_verified",
+    "clean_machine_restore": "not_yet_tested",
+    "database_restore": "not_yet_tested"
+  },
+  "local_workspace_audit": {
+    "audit_date": "2026-12-18",
+    "primary_windows_roots": {
+      "atlas": {
+        "path": "F:/TradingProjects/AtlasTrading-Git",
+        "branch": "main",
+        "head": "ac2ed56579cbe3fb5540cd7e2cdee387b067a7df",
+        "working_tree": "clean",
+        "tracked_files": 291,
+        "github_main_ahead_commits": 3,
+        "ignored_runtime_and_cache_files_present": true
+      },
+      "apex": {
+        "path": "F:/TradingProjects/APEX-Quant",
+        "branch": "main",
+        "head": "85842d452a76984ad55328559ef8b6b1b221d5a9",
+        "working_tree": "clean",
+        "tracked_files": 170,
+        "github_main_ahead_commits": 5
+      },
+      "chart_analyzer": {
+        "path": "F:/TradingProjects/ChartAnalyzer",
+        "branch": "feature/windows-native-runtime",
+        "head": "da56eb1e7bed51d768247d88eeb655b31fad651d",
+        "working_tree": "clean",
+        "tracked_files": 121,
+        "commits_ahead_of_current_github_main": 372,
+        "commits_behind_current_github_main": 5,
+        "review_required": true
+      }
+    },
+    "additional_local_components": [
+      {
+        "name": "Trading-Market-Data-Contracts",
+        "path": "F:/TradingProjects/Trading-Market-Data-Contracts",
+        "git_state": "initialized_unborn_repository",
+        "tracked_files": 0,
+        "untracked_files": 14,
+        "contents": "Draft exchange-neutral JSON schemas, docs, package skeleton and contract tests.",
+        "status": "valuable_candidate_not_published_or_production_certified",
+        "next_action": "Review schemas against actual Atlas API payloads and consumer compatibility before creating/publishing a dedicated repository."
+      },
+      {
+        "name": "FuturesForecastEngine",
+        "path": "F:/TradingProjects/FuturesForecastEngine",
+        "git_state": "no_git_repository_detected",
+        "contents": "Research-only OKX/Bybit perpetual-futures evaluator, PIT snapshot/archive code, tests and local datasets.",
+        "status": "separate_research_component_not_integrated_with_APEX",
+        "data_warning": "Contains SQLite archives and CSV research artifacts; keep outside source Git and preserve independently."
+      },
+      {
+        "name": "QuantCommandCenter",
+        "path": "F:/TradingProjects/QuantCommandCenter",
+        "git_state": "no_git_repository_detected",
+        "contents": "Local command-center/dashboard code and extensive backup/runtime material.",
+        "status": "local_component_requires_security_and_scope_audit_before_publication",
+        "data_warning": "Runtime and backups present; exclude runtime, browser profiles, caches, logs, backups and secrets from any source repository."
+      }
+    ],
+    "android_recovery": {
+      "worktree": "C:/AtlasTrading-Integration/AtlasTrading-MobileBase",
+      "head": "94758bacd6233a1b341ac03c5ee3371cfb06f6e5",
+      "status": "preserved_detached_worktree",
+      "divergence_vs_current_atlas_main": {
+        "atlas_main_ahead": 15,
+        "mobilebase_ahead": 5
+      },
+      "selective_recovery": "MarketContext extracted into Atlas PR #6; legacy mobile_server.py and incompatible provider_snapshot.py remain excluded pending independent audit."
+    },
+    "safety": "All local primary working trees were clean. No local files, databases, branches or worktrees were deleted or overwritten."
+  }
+}
