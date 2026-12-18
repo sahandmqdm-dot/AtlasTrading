@@ -361,3 +361,34 @@ def test_invalid_windows_root_dispersion_still_blocks():
     )
     assert "WINDOWS_ROOT_DISPERSION_INVALID" in result["reasons"]
     assert result["status"] == "BLOCKED"
+
+def test_policy_honors_w32time_4096_second_poll_with_strict_1800_second_cap():
+    windows = {
+        "synchronized": True,
+        "source": "194.225.150.25,0x8",
+        "stratum": 3,
+        "poll_interval_seconds": 4096,
+        "last_successful_sync_at": (NOW - timedelta(seconds=840)).isoformat(),
+        "root_delay_seconds": 0.105,
+        "root_dispersion_seconds": 0.139,
+    }
+    result = evaluate_clock_policy(
+        [obs("a", "a", 89.0, uncertainty=83.0),
+         obs("b", "b", 90.0, uncertainty=61.0)],
+        windows,
+        now=NOW,
+    )
+    assert result["windows_sync_max_age_seconds"] == 1800
+    assert "WINDOWS_TIME_SYNC_STALE" not in result["reasons"]
+    assert result["timestamp_ingestion_allowed"] is True
+
+    windows["last_successful_sync_at"] = (NOW - timedelta(seconds=1801)).isoformat()
+    stale = evaluate_clock_policy(
+        [obs("a", "a", 89.0, uncertainty=83.0),
+         obs("b", "b", 90.0, uncertainty=61.0)],
+        windows,
+        now=NOW,
+    )
+    assert stale["windows_sync_max_age_seconds"] == 1800
+    assert "WINDOWS_TIME_SYNC_STALE" in stale["reasons"]
+    assert stale["timestamp_ingestion_allowed"] is False
