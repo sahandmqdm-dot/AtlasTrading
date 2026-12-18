@@ -60,15 +60,14 @@ class MarketContext:
         quote = "IRT" if selected is MarketMode.SPOT_IRT else "USDT"
         if not normalized.endswith(quote) or len(normalized) <= len(quote):
             raise ValueError(f"{quote} spot symbols must end with {quote}")
-        # Nobitex supports spot ticker, order book and OHLCV for both quote
-        # families. Ramzinex currently supports IRT-quoted ticker/order-book
-        # snapshots only; its historical OHLCV endpoint is not verified.
+        # Nobitex exposes spot ticker, order book and OHLCV. Ramzinex currently
+        # exposes ticker snapshots only through the audited adapter; its
+        # historical OHLCV and order-book methods are not implemented/verified.
         providers = ("nobitex", "ramzinex") if quote == "IRT" else ("nobitex",)
-        ticker_orderbook = providers
         provider_routes = (
-            ("spot_ticker", ticker_orderbook),
+            ("spot_ticker", providers),
             ("spot_ohlcv", ("nobitex",)),
-            ("order_book", ticker_orderbook),
+            ("order_book", ("nobitex",)),
         )
         return cls(
             selected, normalized, normalized[:-len(quote)], quote, "spot",
