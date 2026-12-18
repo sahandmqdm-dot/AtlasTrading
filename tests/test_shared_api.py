@@ -142,7 +142,8 @@ def test_market_context_route_separates_futures_and_spot_capabilities(tmp_path: 
     assert status == 200
     assert spot["market_type"] == "spot"
     assert spot["provider_routes"]["spot_ohlcv"] == ["nobitex"]
-    assert spot["provider_routes"]["spot_ticker"] == ["nobitex", "ramzinex"]
+    assert spot["provider_routes"]["spot_ticker"] == ["nobitex"]
+    assert spot["provider_routes"]["spot_market_pairs_snapshot"] == ["ramzinex"]
     assert spot["capabilities"]["derivatives_risk"] is False
 
 
