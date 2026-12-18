@@ -166,12 +166,37 @@ async def health(request: Request) -> JSONResponse:
                 "clock-authority-ingestion-gate.v1",
                 "apex-snapshot-research.v1",
                 "futures-universe-catalog.v1",
+                "market-context.v1",
             ],
             "runtime": "windows-or-cross-platform",
             "dry_run": True,
             "live_trading_enabled": False,
             "mode": "read-only-research-paper",
         }
+    )
+
+
+async def market_context(request: Request) -> JSONResponse:
+    """Return validated market identity and provider capabilities; never fetch or trade."""
+    denied = _deny(request)
+    if denied:
+        return denied
+    from atlas.market_data.market_context import MarketContext
+
+    mode = request.query_params.get("mode", "")
+    symbol = request.query_params.get("symbol", "")
+    try:
+        context = MarketContext.create(mode, symbol)
+    except ValueError as exc:
+        return JSONResponse(
+            {"error": str(exc), "error_code": "INVALID_MARKET_CONTEXT",
+             "execution_authorized": False, "order_routes_available": False},
+            status_code=422,
+        )
+    return JSONResponse(
+        {"schema": "atlas.market-context.v1", **context.as_dict(),
+         "read_only": True, "execution_authorized": False,
+         "order_routes_available": False}
     )
 
 
@@ -1115,6 +1140,7 @@ def create_app(*, api_token: str | None = None, data_dir: str | Path | None = No
     app = Starlette(
         routes=[
             Route("/api/v1/health", health, methods=["GET"]),
+            Route("/api/v1/market-data/context", market_context, methods=["GET"]),
             Route("/api/v1/market-data/clock-health", clock_health, methods=["GET"]),
             Route("/api/v1/market-data/clock-health/https", https_clock_health, methods=["GET"]),
             Route("/api/v1/market-data/clock-health/history", clock_health_history, methods=["GET"]),

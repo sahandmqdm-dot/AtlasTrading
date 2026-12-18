@@ -117,9 +117,58 @@ def test_health_is_minimal_and_never_advertises_live_execution(tmp_path: Path) -
         "clock-authority-ingestion-gate.v1",
         "apex-snapshot-research.v1",
         "futures-universe-catalog.v1",
+        "market-context.v1",
     ]
     assert payload["dry_run"] is True
     assert payload["live_trading_enabled"] is False
+
+
+def test_market_context_route_separates_futures_and_spot_capabilities(tmp_path: Path):
+    app = create_app(data_dir=tmp_path)
+    status, futures = request(
+        app, "/api/v1/market-data/context?mode=futures_usdt&symbol=BTCUSDT"
+    )
+    assert status == 200
+    assert futures["schema"] == "atlas.market-context.v1"
+    assert futures["market_type"] == "linear_perpetual"
+    assert futures["capabilities"]["mark_price"] is True
+    assert futures["capabilities"]["derivatives_risk"] is True
+    assert futures["execution_authorized"] is False
+    assert futures["order_routes_available"] is False
+
+    status, spot = request(
+        app, "/api/v1/market-data/context?mode=spot_irt&symbol=BTCIRT"
+    )
+    assert status == 200
+    assert spot["market_type"] == "spot"
+    assert spot["provider_routes"]["spot_ohlcv"] == ["nobitex"]
+    assert spot["provider_routes"]["spot_ticker"] == ["nobitex", "ramzinex"]
+    assert spot["capabilities"]["derivatives_risk"] is False
+
+
+def test_market_context_route_rejects_invalid_mode_symbol_pairs(tmp_path: Path):
+    app = create_app(data_dir=tmp_path)
+    status, payload = request(
+        app, "/api/v1/market-data/context?mode=spot_irt&symbol=BTCUSDT"
+    )
+    assert status == 422
+    assert payload["error_code"] == "INVALID_MARKET_CONTEXT"
+    assert payload["execution_authorized"] is False
+
+
+def test_market_context_route_requires_api_token_when_configured(tmp_path: Path):
+    token = "m" * 40
+    app = create_app(api_token=token, data_dir=tmp_path)
+    assert request(
+        app, "/api/v1/market-data/context?mode=futures_usdt&symbol=BTCUSDT"
+    )[0] == 401
+    status, payload = request(
+        app,
+        "/api/v1/market-data/context?mode=futures_usdt&symbol=BTCUSDT",
+        {"Authorization": f"Bearer {token}"},
+    )
+    assert status == 200
+    assert payload["execution_authorized"] is False
 
 
 def test_protected_routes_require_bearer_token(tmp_path: Path) -> None:
@@ -1288,7 +1337,7 @@ def _write_clock_authority_cycle(
     journal = ClockAuthorityJournal(data_dir / "clock_authority.sqlite3")
     groups = ["group-a", "group-b"] if independent_groups >= 2 else ["group-a", "group-a"]
     for cycle_index in range(cycle_count):
-        for source_id, group in zip(("ntp-a", "ntp-b"), groups):
+        for source_id, group in zip(("ntp-a", "ntp-b"), groups, strict=True):
             journal.append({
                 "type": "OBSERVATION",
                 "source_id": source_id,
