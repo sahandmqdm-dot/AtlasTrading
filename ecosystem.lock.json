@@ -75,5 +75,76 @@
     "local_workspace_parity": "not_yet_verified",
     "clean_machine_restore": "not_yet_tested",
     "database_restore": "not_yet_tested"
+  },
+  "local_workspace_audit": {
+    "audit_date": "2026-12-18",
+    "primary_windows_roots": {
+      "atlas": {
+        "path": "F:/TradingProjects/AtlasTrading-Git",
+        "branch": "main",
+        "head": "ac2ed56579cbe3fb5540cd7e2cdee387b067a7df",
+        "working_tree": "clean",
+        "tracked_files": 291,
+        "github_main_ahead_commits": 3,
+        "ignored_runtime_and_cache_files_present": true
+      },
+      "apex": {
+        "path": "F:/TradingProjects/APEX-Quant",
+        "branch": "main",
+        "head": "85842d452a76984ad55328559ef8b6b1b221d5a9",
+        "working_tree": "clean",
+        "tracked_files": 170,
+        "github_main_ahead_commits": 5
+      },
+      "chart_analyzer": {
+        "path": "F:/TradingProjects/ChartAnalyzer",
+        "branch": "feature/windows-native-runtime",
+        "head": "da56eb1e7bed51d768247d88eeb655b31fad651d",
+        "working_tree": "clean",
+        "tracked_files": 121,
+        "commits_ahead_of_current_github_main": 372,
+        "commits_behind_current_github_main": 5,
+        "review_required": true
+      }
+    },
+    "additional_local_components": [
+      {
+        "name": "Trading-Market-Data-Contracts",
+        "path": "F:/TradingProjects/Trading-Market-Data-Contracts",
+        "git_state": "initialized_unborn_repository",
+        "tracked_files": 0,
+        "untracked_files": 14,
+        "contents": "Draft exchange-neutral JSON schemas, docs, package skeleton and contract tests.",
+        "status": "valuable_candidate_not_published_or_production_certified",
+        "next_action": "Review schemas against actual Atlas API payloads and consumer compatibility before creating/publishing a dedicated repository."
+      },
+      {
+        "name": "FuturesForecastEngine",
+        "path": "F:/TradingProjects/FuturesForecastEngine",
+        "git_state": "no_git_repository_detected",
+        "contents": "Research-only OKX/Bybit perpetual-futures evaluator, PIT snapshot/archive code, tests and local datasets.",
+        "status": "separate_research_component_not_integrated_with_APEX",
+        "data_warning": "Contains SQLite archives and CSV research artifacts; keep outside source Git and preserve independently."
+      },
+      {
+        "name": "QuantCommandCenter",
+        "path": "F:/TradingProjects/QuantCommandCenter",
+        "git_state": "no_git_repository_detected",
+        "contents": "Local command-center/dashboard code and extensive backup/runtime material.",
+        "status": "local_component_requires_security_and_scope_audit_before_publication",
+        "data_warning": "Runtime and backups present; exclude runtime, browser profiles, caches, logs, backups and secrets from any source repository."
+      }
+    ],
+    "android_recovery": {
+      "worktree": "C:/AtlasTrading-Integration/AtlasTrading-MobileBase",
+      "head": "94758bacd6233a1b341ac03c5ee3371cfb06f6e5",
+      "status": "preserved_detached_worktree",
+      "divergence_vs_current_atlas_main": {
+        "atlas_main_ahead": 15,
+        "mobilebase_ahead": 5
+      },
+      "selective_recovery": "MarketContext extracted into Atlas PR #6; legacy mobile_server.py and incompatible provider_snapshot.py remain excluded pending independent audit."
+    },
+    "safety": "All local primary working trees were clean. No local files, databases, branches or worktrees were deleted or overwritten."
   }
 }
