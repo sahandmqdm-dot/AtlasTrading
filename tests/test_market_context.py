@@ -53,18 +53,21 @@ def test_context_serialization_is_explicit_and_json_friendly():
     assert payload["capabilities"]["open_interest"] is False
     assert payload["capabilities"]["derivatives_risk"] is False
     assert payload["provider_routes"]["spot_ohlcv"] == ["nobitex"]
-    assert payload["provider_routes"]["spot_ticker"] == ["nobitex", "ramzinex"]
+    assert payload["provider_routes"]["spot_ticker"] == ["nobitex"]
+    assert payload["provider_routes"]["spot_market_pairs_snapshot"] == ["ramzinex"]
     assert payload["provider_routes"]["order_book"] == ["nobitex"]
 
 
 def test_spot_usdt_provider_scope_is_nobitex_only():
     ctx = MarketContext.create("SPOT_USDT", "BTCUSDT")
     assert ctx.provider_scope == ("nobitex",)
+    assert dict(ctx.provider_routes)["spot_market_pairs_snapshot"] == ()
 
 
-def test_ramzinex_routes_only_to_implemented_ticker_capability():
+def test_ramzinex_market_pairs_snapshot_is_not_mislabeled_as_ticker_method():
     ctx = MarketContext.create("SPOT_IRT", "BTCIRT")
     routes = dict(ctx.provider_routes)
-    assert routes["spot_ticker"] == ("nobitex", "ramzinex")
+    assert routes["spot_ticker"] == ("nobitex",)
+    assert routes["spot_market_pairs_snapshot"] == ("ramzinex",)
     assert routes["spot_ohlcv"] == ("nobitex",)
     assert routes["order_book"] == ("nobitex",)
