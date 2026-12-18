@@ -1,0 +1,79 @@
+{
+  "manifest_version": 1,
+  "bundle_name": "Trading Ecosystem",
+  "snapshot_date": "2026-12-18",
+  "snapshot_status": "github-main-baseline-pinned-local-parity-not-yet-certified",
+  "architecture": {
+    "system_of_record": "AtlasTrading",
+    "market_data_authority": "AtlasTrading",
+    "consumers": [
+      "APEX-Quant",
+      "ChartAnalyzer"
+    ],
+    "policy": "Downstream projects consume Atlas contracts and must not create competing canonical market-data collectors."
+  },
+  "repositories": {
+    "atlas": {
+      "repository": "sahandmqdm-dot/AtlasTrading",
+      "url": "https://github.com/sahandmqdm-dot/AtlasTrading",
+      "visibility": "public",
+      "default_branch": "main",
+      "ref": "b705abba31f1f30ba9ee07e36239ea4ac862c1ab",
+      "role": "Central market-data infrastructure, validation, shared API and Clock Authority."
+    },
+    "apex": {
+      "repository": "sahandmqdm-dot/APEX-Quant",
+      "url": "https://github.com/sahandmqdm-dot/APEX-Quant",
+      "visibility": "private",
+      "default_branch": "main",
+      "ref": "253f0d1ca373322d4494fb88f26c0735a8bf4466",
+      "role": "Quant research and strategy consumer of Atlas data contracts."
+    },
+    "chart_analyzer": {
+      "repository": "sahandmqdm-dot/ChartAnalyzer",
+      "url": "https://github.com/sahandmqdm-dot/ChartAnalyzer",
+      "visibility": "public",
+      "default_branch": "main",
+      "ref": "a55345af5e526ef504b641a70921d9f134f77d85",
+      "role": "Chart analysis consumer of Atlas data contracts."
+    }
+  },
+  "unmerged_work": [
+    {
+      "repository": "sahandmqdm-dot/AtlasTrading",
+      "pull_request": 6,
+      "url": "https://github.com/sahandmqdm-dot/AtlasTrading/pull/6",
+      "status": "open",
+      "included_in_pinned_baseline": false
+    },
+    {
+      "repository": "sahandmqdm-dot/ChartAnalyzer",
+      "pull_request": 84,
+      "url": "https://github.com/sahandmqdm-dot/ChartAnalyzer/pull/84",
+      "status": "draft",
+      "included_in_pinned_baseline": false
+    }
+  ],
+  "runtime_data_policy": {
+    "databases": "Back up separately using a documented, consistent SQLite backup procedure; do not commit live database files to source repositories.",
+    "secrets": "Never store API keys, tokens, private keys, passwords, or populated .env files in Git.",
+    "machine_state": "Capture sanitized environment and service configuration separately from credentials.",
+    "market_history": "Version data schemas and provide export/import or restore tooling; do not assume Git is a time-series database."
+  },
+  "safety": {
+    "default_execution_mode": "DRY_RUN",
+    "live_order_submission": "disabled unless separately reviewed and explicitly authorized",
+    "kill_switch": "required",
+    "exchange_policy": "No Binance integration."
+  },
+  "certification": {
+    "github_ci": {
+      "atlas": "success",
+      "apex": "success",
+      "chart_analyzer": "success"
+    },
+    "local_workspace_parity": "not_yet_verified",
+    "clean_machine_restore": "not_yet_tested",
+    "database_restore": "not_yet_tested"
+  }
+}
