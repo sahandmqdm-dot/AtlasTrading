@@ -474,3 +474,69 @@ def test_required_evidence_rejects_unknown_or_duplicate_names():
         analyze_candles(rows, required_evidence=("open_interest",))
     with pytest.raises(ValueError, match="duplicate"):
         analyze_candles(rows, required_evidence=("order_book", "order_book"))
+
+
+def test_order_book_pit_gate_evaluator_output_is_consumed_by_analysis_engine(tmp_path):
+    from atlas.market_data.order_book_gate import evaluate_order_book_pit_gate
+    from atlas.market_data.order_book_journal import OrderBookJournal
+
+    rows = _bybit_candles()
+    reference_time = rows[-1].timestamp + timedelta(seconds=10)
+    journal = OrderBookJournal(tmp_path / "engine-book.sqlite3")
+    journal.invalidate_stream(
+        source="bybit",
+        instrument="BTCUSDT",
+        received_at=reference_time - timedelta(milliseconds=100),
+        reason="test connection boundary",
+    )
+    journal.record_snapshot(
+        source="bybit",
+        instrument="BTCUSDT",
+        bids=[["99", "2"]],
+        asks=[["101", "3"]],
+        observed_at=reference_time - timedelta(milliseconds=100),
+        received_at=reference_time - timedelta(milliseconds=50),
+        processed_at=reference_time - timedelta(milliseconds=25),
+        timestamp_precision="ms",
+        source_clock="BYBIT_ORDERBOOK_CTS",
+        sequence=100,
+        raw_payload={"type": "snapshot", "data": {"u": 100}},
+        as_of=reference_time,
+        max_age_seconds=5,
+    )
+    journal.record_bybit_delta(
+        source="bybit",
+        instrument="BTCUSDT",
+        update_id=101,
+        observed_at=reference_time - timedelta(milliseconds=20),
+        received_at=reference_time - timedelta(milliseconds=10),
+        processed_at=reference_time,
+        timestamp_precision="ms",
+        raw_payload={"type": "delta", "data": {"u": 101}},
+        reconstruction_accepted=True,
+        reconstruction_reason="delta applied",
+    )
+    gate = evaluate_order_book_pit_gate(
+        tmp_path / "engine-book.sqlite3",
+        source="bybit",
+        instrument="BTCUSDT",
+        clock_authority_gate={
+            "status": "PASS_FOR_LOCAL_TIMESTAMPING",
+            "timestamp_ingestion_allowed": True,
+        },
+        now=reference_time,
+    )
+    assert gate.pit_eligible is True
+
+    scan = analyze_candles(
+        rows,
+        now=reference_time,
+        verified_futures_provider="bybit:linear",
+        required_evidence=("order_book",),
+        order_book_gate=gate.to_dict(),
+    )
+    assert scan.context["order_book_gate_state"] == "PASS"
+    assert scan.context["order_book_sequence"] == 101
+    assert scan.consensus.veto is False
+    assert scan.final_decision is not None
+    assert scan.final_decision.status != "VETO"
