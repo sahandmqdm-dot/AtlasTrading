@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from atlas.market_data.okx import OKXMarketDataProvider
+from atlas.market_data.temporal_integrity import audit_ohlcv_batch
 from atlas.research.ohlcv_store import OHLCVDatasetStore
 from atlas.trading.backtest import _timeframe_seconds
 
@@ -313,6 +314,15 @@ class OHLCVCollectionService:
         candles = self.provider.fetch_ohlcv(sym, timeframe, limit=limit)
         candles = self._normalize_symbol(candles, sym)
         closed = self._closed(candles, interval_ms)
+        latest_closed = max(closed, key=lambda item: item.timestamp) if closed else None
+        temporal_report = audit_ohlcv_batch(
+            [latest_closed] if latest_closed is not None else [],
+            as_of=datetime.now(UTC),
+            timeframe_seconds=interval_ms / 1000,
+            max_closed_age_seconds=(interval_ms / 1000) * 3,
+        )
+        # Raw candles remain append-only even when provenance is insufficient.
+        # PIT consumers must honor temporal_report.state before using this batch.
         added = self.dataset.add_candles(closed) if closed else 0
         gap_report = self.recover_recent_gaps(sym, timeframe, window_candles=limit)
         latest_ms = max(
@@ -333,6 +343,14 @@ class OHLCVCollectionService:
             "symbol": sym, "timeframe": timeframe,
             "fetched": len(candles), "closed": len(closed), "added": added,
             "latest_closed_ms": latest_ms, "gap_recovery": gap_report,
+            "temporal_integrity": {
+                "state": temporal_report.state,
+                "observation_count": temporal_report.observation_count,
+                "errors": list(temporal_report.errors),
+                "warnings": list(temporal_report.warnings),
+                "max_processing_latency_ms": temporal_report.max_processing_latency_ms,
+            },
+            "pit_eligible": temporal_report.state == "PASS",
             "historical_backfill_independent": True,
         }
 

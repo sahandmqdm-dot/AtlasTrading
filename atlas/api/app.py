@@ -541,9 +541,13 @@ async def clock_authority_status(request: Request) -> JSONResponse:
         and math.isfinite(current_offset) and math.isfinite(previous_offset)
     ):
         offset_drift_ms = round(current_offset - previous_offset, 3)
+    ingestion_gate = _evaluate_clock_authority_ingestion_gate(
+        request.app.state.data_dir, journal_snapshot=result
+    )
     payload = {
         "schema": "atlas.clock-authority.status.v1",
         "status": result["status"],
+        "ingestion_gate": ingestion_gate,
         "journal_integrity": result["journal_integrity"],
         "journal_records_verified": result["records"],
         "broken_sequence": result.get("broken_sequence"),
@@ -567,7 +571,7 @@ async def clock_authority_status(request: Request) -> JSONResponse:
 
 
 def _evaluate_clock_authority_ingestion_gate(
-    data_dir: Path, *, now=None
+    data_dir: Path, *, now=None, journal_snapshot: dict[str, Any] | None = None
 ) -> dict[str, Any]:
     """Evaluate the central Clock Authority contract for local PIT timestamping."""
     from datetime import UTC, datetime
@@ -585,7 +589,11 @@ def _evaluate_clock_authority_ingestion_gate(
         max_age_seconds = 180.0
 
     try:
-        result = read_latest_cycle(data_dir / "clock_authority.sqlite3")
+        result = (
+            journal_snapshot
+            if isinstance(journal_snapshot, dict)
+            else read_latest_cycle(data_dir / "clock_authority.sqlite3")
+        )
     except (OSError, SQLiteError, ValueError):
         result = {
             "status": "UNAVAILABLE",
@@ -1045,6 +1053,18 @@ async def analyze_apex_snapshot_route(request: Request) -> JSONResponse:
         )
 
         shared_snapshot = consume_apex_snapshot(envelope)
+        gate = await clock_authority_ingestion_gate(request)
+        if gate.status_code != 200:
+            return JSONResponse(
+                {
+                    "error": "central Clock Authority blocked snapshot analysis",
+                    "error_code": "CLOCK_AUTHORITY_INGESTION_GATE_BLOCKED",
+                    "clock_authority_gate": json.loads(gate.body.decode("utf-8")),
+                    "execution_authorized": False,
+                    "order_routes_available": False,
+                },
+                status_code=503,
+            )
         scan = analyze_apex_snapshot(envelope)
         submission = build_engine_submission(shared_snapshot, scan)
     except (ValueError, TypeError) as exc:

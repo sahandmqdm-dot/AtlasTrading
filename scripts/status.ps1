@@ -41,3 +41,50 @@ try {
 } catch {
     Write-Host "Atlas shared API: unavailable" -ForegroundColor Yellow
 }
+
+$ClockPidFile = Join-Path $Root "runtime\state\clock_authority_runner.pid"
+$ClockDatabase = Join-Path $Root "runtime\clock_authority.sqlite3"
+$ClockPid = 0
+if (Test-Path -LiteralPath $ClockPidFile) {
+    [void][int]::TryParse((Get-Content -LiteralPath $ClockPidFile -Raw).Trim(), [ref]$ClockPid)
+}
+$ClockProcess = if ($ClockPid -gt 0) {
+    Get-CimInstance Win32_Process -Filter "ProcessId = $ClockPid" -ErrorAction SilentlyContinue
+}
+if (
+    $ClockProcess -and $ClockProcess.Name -in @("python.exe", "pythonw.exe") -and
+    $ClockProcess.CommandLine -match "run_clock_authority.py" -and
+    $ClockProcess.CommandLine -match [regex]::Escape($ClockDatabase)
+) {
+    Write-Host "Clock Authority collector: RUNNING (PID $ClockPid)" -ForegroundColor Green
+} else {
+    Write-Host "Clock Authority collector: STOPPED / PID UNVERIFIED" -ForegroundColor Yellow
+}
+
+$ClockHeaders = @{}
+$ClockToken = $env:ATLAS_CLOCK_AUTHORITY_TOKEN
+if (-not $ClockToken) { $ClockToken = $env:CHARTANALYZER_READONLY_TOKEN }
+if (-not $ClockToken) { $ClockToken = $env:ATLAS_API_TOKEN }
+$ClockSecretFile = Join-Path $Root "runtime\secrets\atlas_api_token.txt"
+if (-not $ClockToken -and (Test-Path -LiteralPath $ClockSecretFile)) {
+    $ClockToken = (Get-Content -LiteralPath $ClockSecretFile -Raw).Trim()
+}
+if ($ClockToken -and $ClockToken.Length -ge 32) {
+    $ClockHeaders = @{ Authorization = "Bearer $ClockToken" }
+}
+try {
+    $ClockStatus = Invoke-RestMethod -Uri "http://127.0.0.1:8766/api/v1/market-data/clock-authority" -Headers $ClockHeaders -TimeoutSec 3
+    $ClockGate = $ClockStatus.ingestion_gate
+    if (
+        $ClockStatus.authority_policy_status -eq "PASS_FOR_LOCAL_TIMESTAMPING" -and
+        $ClockGate.status -eq "PASS_FOR_LOCAL_TIMESTAMPING" -and
+        $ClockGate.timestamp_ingestion_allowed -eq $true
+    ) {
+        Write-Host "Clock Authority: PASS (stable ingestion gate)" -ForegroundColor Green
+    } else {
+        $Reasons = @($ClockStatus.authority_policy_reasons) + @($ClockGate.reasons)
+        Write-Host ("Clock Authority: BLOCKED - " + ($Reasons -join ", ")) -ForegroundColor Yellow
+    }
+} catch {
+    Write-Host "Clock Authority API: unavailable or unauthorized" -ForegroundColor Yellow
+}

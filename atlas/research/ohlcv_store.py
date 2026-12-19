@@ -1,6 +1,7 @@
 """Validated, idempotent OHLCV storage with explicit quote-unit lineage."""
 from __future__ import annotations
 
+import hashlib
 import sqlite3
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -65,6 +66,27 @@ class OHLCVDatasetStore:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS idx_candles_lookup "
                 "ON candles(symbol, timeframe, timestamp)"
+            )
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS candle_observations(
+                    observation_id TEXT PRIMARY KEY,
+                    symbol TEXT NOT NULL,
+                    timeframe TEXT NOT NULL,
+                    event_time TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    source_event_id TEXT,
+                    received_at TEXT,
+                    processed_at TEXT,
+                    timestamp_precision TEXT,
+                    timestamp_semantics TEXT NOT NULL,
+                    source_timezone TEXT NOT NULL,
+                    source_clock TEXT NOT NULL,
+                    raw_payload_hash TEXT
+                )"""
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_candle_observations_lookup "
+                "ON candle_observations(symbol,timeframe,event_time,source)"
             )
 
     @contextmanager
@@ -144,6 +166,39 @@ class OHLCVDatasetStore:
                     value,
                 )
                 added += 1
+            # Keep each acquisition's provenance separately from the canonical
+            # candle row; repeated polls never overwrite the first observation.
+            for item in rows:
+                event_time = item.timestamp.astimezone(UTC).isoformat()
+                received_at = (
+                    item.received_at.astimezone(UTC).isoformat()
+                    if item.received_at is not None and item.received_at.tzinfo is not None
+                    else (item.received_at.isoformat() if item.received_at is not None else None)
+                )
+                processed_at = (
+                    item.processed_at.astimezone(UTC).isoformat()
+                    if item.processed_at is not None and item.processed_at.tzinfo is not None
+                    else (item.processed_at.isoformat() if item.processed_at is not None else None)
+                )
+                identity = "|".join((
+                    item.symbol.upper(), item.timeframe, event_time, item.source,
+                    item.source_event_id or "", received_at or "", processed_at or "",
+                    item.raw_payload_hash or "",
+                ))
+                observation_id = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+                db.execute(
+                    """INSERT OR IGNORE INTO candle_observations(
+                        observation_id,symbol,timeframe,event_time,source,source_event_id,
+                        received_at,processed_at,timestamp_precision,timestamp_semantics,
+                        source_timezone,source_clock,raw_payload_hash
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        observation_id, item.symbol.upper(), item.timeframe, event_time,
+                        item.source, item.source_event_id, received_at, processed_at,
+                        item.timestamp_precision, item.timestamp_semantics,
+                        item.source_timezone, item.source_clock, item.raw_payload_hash,
+                    ),
+                )
         return added
 
     def get_candles(self, symbol, timeframe, limit=None):
@@ -194,6 +249,27 @@ class OHLCVDatasetStore:
                 normalization,
             ) in rows
         ]
+
+    def get_observations(self, symbol, timeframe, *, limit=1000):
+        """Return append-only acquisition provenance, newest observation first."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("limit must be a positive integer")
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT event_time,source,source_event_id,received_at,processed_at,
+                          timestamp_precision,timestamp_semantics,source_timezone,
+                          source_clock,raw_payload_hash
+                   FROM candle_observations
+                   WHERE symbol=? AND timeframe=?
+                   ORDER BY received_at DESC, processed_at DESC LIMIT ?""",
+                (symbol.upper(), timeframe, limit),
+            ).fetchall()
+        keys = (
+            "event_time", "source", "source_event_id", "received_at", "processed_at",
+            "timestamp_precision", "timestamp_semantics", "source_timezone",
+            "source_clock", "raw_payload_hash",
+        )
+        return [dict(zip(keys, row, strict=True)) for row in rows]
 
     def manifest(self, symbol, timeframe):
         with self._connect() as db:

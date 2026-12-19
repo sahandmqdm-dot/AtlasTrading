@@ -71,6 +71,13 @@ def test_nobitex_order_book_parses_levels_and_timestamp():
     assert book["symbol"] == "BTCIRT"
     assert book["bids"] == [(99.0, 2.0)]
     assert book["asks"] == [(101.0, 3.0)]
+    assert book["timestamp_precision"] == "ms"
+    assert book["timestamp_semantics"] == "ORDER_BOOK_SNAPSHOT_TIME"
+    assert book["snapshot_kind"] == "REST_SNAPSHOT"
+    assert book["received_at"] is not None
+    assert book["processed_at"] is not None
+    assert book["observed_at"] == datetime.fromtimestamp(1764000000, tz=UTC).isoformat()
+    assert len(book["raw_payload_hash"]) == 64
 
 
 def test_nobitex_rejects_crossed_order_book():

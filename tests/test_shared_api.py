@@ -525,8 +525,10 @@ def test_apex_snapshot_analysis_route_requires_bearer_token(tmp_path: Path) -> N
 
 
 def test_apex_snapshot_analysis_route_is_research_only(monkeypatch, tmp_path: Path) -> None:
+    import atlas.api.app as api_app
     from atlas.agents.base import AgentResult, SignalSide
     from atlas.integrations import apex_snapshot as snapshot_adapter
+    monkeypatch.setattr(api_app, "clock_authority_ingestion_gate", _allow_clock_authority_gate)
 
     result = AgentResult(
         "market_regime", SignalSide.HOLD, 0.0, False, False, ("not enough evidence",)
@@ -588,13 +590,33 @@ def test_apex_snapshot_analysis_route_rejects_invalid_envelope(tmp_path: Path) -
     assert "snapshot identity" in payload["error"]
 
 
+def test_apex_snapshot_analysis_route_fails_closed_without_stable_clock(tmp_path: Path) -> None:
+    from test_apex_snapshot_consumer import _envelope
+
+    app = create_app(data_dir=tmp_path)
+    envelope = _envelope(candle_count=30)
+    raw = json.dumps(envelope, separators=(",", ":"), ensure_ascii=False).encode()
+    status, payload = request(
+        app,
+        "/api/v1/research/apex-snapshot/analyze",
+        method="POST",
+        body=raw,
+    )
+    assert status == 503
+    assert payload["error_code"] == "CLOCK_AUTHORITY_INGESTION_GATE_BLOCKED"
+    assert payload["clock_authority_gate"]["timestamp_ingestion_allowed"] is False
+    assert payload["execution_authorized"] is False
+
+
 def test_apex_snapshot_analysis_route_is_protected_and_never_authorizes_execution(
     tmp_path: Path, monkeypatch
 ) -> None:
     from test_apex_snapshot_consumer import _envelope
 
+    import atlas.api.app as api_app
     from atlas.analysis import engine
 
+    monkeypatch.setattr(api_app, "clock_authority_ingestion_gate", _allow_clock_authority_gate)
     monkeypatch.setattr(engine, "save_snapshot", lambda **kwargs: 4321)
     token = "a" * 40
     app = create_app(api_token=token, data_dir=tmp_path)
@@ -1202,6 +1224,8 @@ def test_clock_authority_status_is_read_only_when_journal_is_missing(tmp_path):
     assert payload["status"] == "NOT_INITIALIZED"
     assert payload["journal_integrity"] == "NOT_INITIALIZED"
     assert payload["timestamp_ingestion_allowed"] is False
+    assert payload["ingestion_gate"]["status"] == "BLOCKED"
+    assert payload["ingestion_gate"]["timestamp_ingestion_allowed"] is False
     assert payload["pit_certified"] is False
     assert payload["execution_authorized"] is False
     assert not (tmp_path / "clock_authority.sqlite3").exists()
@@ -1240,6 +1264,8 @@ def test_clock_authority_status_reads_latest_verified_cycle(tmp_path):
     assert payload["authority_policy_status"] == "BLOCKED"
     assert payload["authority_policy_reasons"] == ["WINDOWS_TIME_NOT_SYNCHRONIZED"]
     assert payload["timestamp_ingestion_allowed"] is False
+    assert payload["ingestion_gate"]["status"] == "BLOCKED"
+    assert payload["ingestion_gate"]["timestamp_ingestion_allowed"] is False
     assert payload["pit_certified"] is False
     assert payload["execution_authorized"] is False
     assert payload["live_trading_enabled"] is False

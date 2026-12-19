@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from math import isfinite
 
-import streamlit as st
+from atlas.ui._streamlit_compat import st
 
 from atlas.execution.paper import PaperTradingEngine
 from atlas.operations.friday import (

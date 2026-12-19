@@ -35,6 +35,52 @@ def test_bitget_candles_are_sorted_and_normalized():
     assert rows[-1].close == 102
 
 
+
+def test_bitget_orderbook_preserves_optional_exchange_timestamp_and_lineage():
+    provider = BitgetMarketDataProvider()
+    payload = {
+        "code": "00000",
+        "data": {
+            "ts": "1764000000000",
+            "bids": [["99", "2"]],
+            "asks": [["101", "3"]],
+        },
+    }
+    with patch.object(provider, "_get_json", return_value=payload):
+        book = provider.fetch_order_book("BTCUSDT")
+    assert book["observed_at"] == datetime.fromtimestamp(1764000000, tz=UTC).isoformat()
+    assert book["timestamp_precision"] == "ms"
+    assert book["timestamp_semantics"] == "ORDER_BOOK_SNAPSHOT_TIME"
+    assert book["source_timestamp_available"] is True
+    assert len(book["raw_payload_hash"]) == 64
+    assert book["received_at"] is not None
+    assert book["processed_at"] is not None
+
+
+def test_bitget_orderbook_without_exchange_timestamp_is_not_pit_eligible():
+    provider = BitgetMarketDataProvider()
+    payload = {
+        "code": "00000",
+        "data": {"bids": [["99", "2"]], "asks": [["101", "3"]]},
+    }
+    with patch.object(provider, "_get_json", return_value=payload):
+        book = provider.fetch_order_book("BTCUSDT")
+    assert book["observed_at"] is None
+    assert book["received_at"] is not None
+    assert book["source_timestamp_available"] is False
+
+
+def test_bitget_orderbook_rejects_malformed_exchange_timestamp():
+    provider = BitgetMarketDataProvider()
+    payload = {
+        "code": "00000",
+        "data": {"ts": "not-a-timestamp", "bids": [["99", "2"]], "asks": [["101", "3"]]},
+    }
+    with patch.object(provider, "_get_json", return_value=payload):
+        with pytest.raises(BitgetMarketDataError, match="invalid ts"):
+            provider.fetch_order_book("BTCUSDT")
+
+
 def test_bitget_rejects_invalid_candle_range():
     provider = BitgetMarketDataProvider()
     payload = {"code": "00000", "data": [

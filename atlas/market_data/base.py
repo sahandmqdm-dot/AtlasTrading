@@ -18,6 +18,7 @@ class ProviderCapabilities:
     open_interest: bool = False
     liquidations: bool = False
     order_book: bool = False
+    public_trades: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +34,12 @@ class OHLCV:
     source: str
     source_event_id: str | None = None
     received_at: datetime | None = None
+    processed_at: datetime | None = None
     timestamp_precision: str | None = None
+    # OHLCV timestamps represent candle open time, not trade/event publication time.
+    timestamp_semantics: str = "CANDLE_OPEN_TIME"
+    source_clock: str = "EXCHANGE"
+    source_timezone: str = "UTC"
     raw_payload_hash: str | None = None
     # Canonical quote denomination for prices; None means legacy/unverified.
     quote_unit: str | None = None

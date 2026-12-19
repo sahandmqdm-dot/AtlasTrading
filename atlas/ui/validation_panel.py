@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 
-import streamlit as st
+from atlas.ui._streamlit_compat import st
 
 from atlas.backtesting.validation import ValidationReport, validate_strategy
 from atlas.market_data.base import OHLCV

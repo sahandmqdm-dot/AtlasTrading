@@ -70,6 +70,32 @@ def test_store_roundtrips_explicit_unit_provenance(tmp_path):
     assert restored.normalization == "TOMAN_TO_IRR_X10"
 
 
+
+def test_store_persists_append_only_temporal_provenance(tmp_path):
+    candle = OHLCV(
+        datetime(2026, 1, 1, tzinfo=UTC),
+        Decimal("10"), Decimal("11"), Decimal("9"), Decimal("10"),
+        Decimal("100"), "BTCUSDT", "1m", "okx",
+        source_event_id="okx:BTCUSDT:1m:1767225600000",
+        received_at=datetime(2026, 1, 1, 0, 1, tzinfo=UTC),
+        processed_at=datetime(2026, 1, 1, 0, 1, 1, tzinfo=UTC),
+        timestamp_precision="ms",
+        timestamp_semantics="CANDLE_OPEN_TIME",
+        source_clock="OKX_CANDLE_OPEN_TIME",
+        raw_payload_hash="abc123",
+    )
+    store = OHLCVDatasetStore(tmp_path / "temporal.sqlite")
+    assert store.add_candles([candle]) == 1
+    assert store.add_candles([candle]) == 0
+    observations = store.get_observations("BTCUSDT", "1m")
+    assert len(observations) == 1
+    assert observations[0]["received_at"] == "2026-01-01T00:01:00+00:00"
+    assert observations[0]["processed_at"] == "2026-01-01T00:01:01+00:00"
+    assert observations[0]["timestamp_semantics"] == "CANDLE_OPEN_TIME"
+    assert observations[0]["source_clock"] == "OKX_CANDLE_OPEN_TIME"
+    assert observations[0]["raw_payload_hash"] == "abc123"
+
+
 def test_legacy_store_rows_are_marked_unit_unknown(tmp_path):
     import sqlite3
 

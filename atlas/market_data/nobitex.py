@@ -6,6 +6,7 @@ account, authentication, futures, or order-placement functionality.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
+from atlas.market_data.trade_adapter_utils import build_trade_observation
 
 _RESOLUTIONS = {
     "1m": "1",
@@ -50,7 +52,7 @@ class NobitexMarketDataProvider(MarketDataProvider):
         self.base_url = base_url.rstrip("/")
 
     def capabilities(self) -> ProviderCapabilities:
-        return ProviderCapabilities(spot_ohlcv=True, spot_ticker=True, order_book=True)
+        return ProviderCapabilities(spot_ohlcv=True, spot_ticker=True, order_book=True, public_trades=True)
 
     @staticmethod
     def _unit_metadata(symbol: str) -> tuple[str, str, str, Decimal, str]:
@@ -256,19 +258,21 @@ class NobitexMarketDataProvider(MarketDataProvider):
 
     def fetch_order_book(self, symbol: str) -> dict[str, object]:
         normalized = self._symbol(symbol)
+        received_at = datetime.now(UTC)
         payload = self._get_json(f"/v3/orderbook/{normalized}")
         bids, asks = payload.get("bids"), payload.get("asks")
         if not isinstance(bids, list) or not isinstance(asks, list) or not bids or not asks:
             raise NobitexMarketDataError("Nobitex order book is missing bid or ask levels")
 
-        def parse_levels(levels: list) -> list[tuple[float, float]]:
+        def parse_levels(levels: list) -> list[tuple[Decimal, Decimal]]:
             parsed = []
             for level in levels:
                 if not isinstance(level, list) or len(level) != 2:
                     raise NobitexMarketDataError("Malformed Nobitex order-book level")
                 price = self._decimal(level[0], "order-book price")
                 amount = self._decimal(level[1], "order-book amount")
-                parsed.append((float(price), float(amount)))
+                # Preserve Decimal precision for downstream spread/depth analysis.
+                parsed.append((price, amount))
             return parsed
 
         parsed_bids, parsed_asks = parse_levels(bids), parse_levels(asks)
@@ -277,6 +281,17 @@ class NobitexMarketDataProvider(MarketDataProvider):
         (canonical_unit, source_quote, source_price_unit, _, normalization) = (
             self._unit_metadata(normalized)
         )
+        try:
+            timestamp_ms = int(payload["lastUpdate"])
+            if timestamp_ms <= 0:
+                raise ValueError("lastUpdate must be positive Unix milliseconds")
+            observed_at = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError) as exc:
+            raise NobitexMarketDataError("Nobitex order book has no valid exchange update time") from exc
+        raw_payload_hash = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        processed_at = datetime.now(UTC)
         return {
             "symbol": normalized,
             "price_unit": canonical_unit,
@@ -286,9 +301,48 @@ class NobitexMarketDataProvider(MarketDataProvider):
             "bids": parsed_bids,
             "asks": parsed_asks,
             "last_price": float(self._decimal(payload.get("lastTradePrice"), "last trade price")),
-            "timestamp_ms": int(payload["lastUpdate"]),
+            "timestamp_ms": timestamp_ms,
+            "observed_at": observed_at.isoformat(),
+            "received_at": received_at.isoformat(),
+            "processed_at": processed_at.isoformat(),
+            "timestamp_precision": "ms",
+            "timestamp_semantics": "ORDER_BOOK_SNAPSHOT_TIME",
+            "source_clock": "NOBITEX_ORDERBOOK_LAST_UPDATE",
+            "source_timezone": "UTC",
+            "snapshot_kind": "REST_SNAPSHOT",
+            "raw_payload_hash": raw_payload_hash,
             "source": self.name,
         }
+
+    def fetch_public_trades(self, symbol: str):
+        """Fetch public Nobitex spot trades; missing exchange trade IDs stay missing.
+
+        The documented REST payload has no stable trade identifier. Observations
+        are retained with raw row hashes but the PIT audit will reject them until
+        the producer supplies a verifiable trade ID.
+        """
+        normalized = self._symbol(symbol)
+        received_at = datetime.now(UTC)
+        payload = self._get_json(f"/v2/trades/{normalized}")
+        rows = payload.get("trades")
+        if not isinstance(rows, list) or not rows:
+            raise NobitexMarketDataError("Nobitex public trades response is empty or malformed")
+        processed_at = datetime.now(UTC)
+        observations = []
+        try:
+            for row in reversed(rows):
+                if not isinstance(row, dict):
+                    raise ValueError("Nobitex trade row must be an object")
+                observations.append(build_trade_observation(
+                    source=self.name, instrument=normalized, channel="rest_recent_trades",
+                    row=row, trade_id=None, event_time_ms=row.get("time"),
+                    price=row.get("price"), quantity=row.get("volume"), side=row.get("type"),
+                    received_at=received_at, processed_at=processed_at,
+                    source_clock="NOBITEX_PUBLIC_TRADE_TIME",
+                ))
+        except (ValueError, TypeError) as exc:
+            raise NobitexMarketDataError(f"Invalid Nobitex public trade data: {exc}") from exc
+        return tuple(observations)
 
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
         normalized = self._symbol(symbol)

@@ -4,6 +4,7 @@ This adapter intentionally exposes public market data only; it has no order API.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from datetime import UTC, datetime
@@ -13,6 +14,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
+from atlas.market_data.trade_adapter_utils import build_trade_observation
 
 _INTERVALS = {
     "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m",
@@ -37,7 +39,8 @@ class BitgetMarketDataProvider(MarketDataProvider):
 
     def capabilities(self) -> ProviderCapabilities:
         return ProviderCapabilities(
-            futures_ohlcv=True, funding_rate=True, open_interest=True, order_book=True
+            futures_ohlcv=True, funding_rate=True, open_interest=True, order_book=True,
+            public_trades=True
         )
 
     def _get_json(self, path: str, params: dict[str, str] | None = None) -> dict:
@@ -162,6 +165,36 @@ class BitgetMarketDataProvider(MarketDataProvider):
             "source": self.name,
         }
 
+    def fetch_public_trades(self, symbol: str, *, limit: int = 100):
+        """Fetch recent USDT-futures public fills (maximum 100)."""
+        normalized = self._symbol(symbol)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100:
+            raise ValueError("limit must be between 1 and 100")
+        received_at = datetime.now(UTC)
+        payload = self._get_json(
+            "/api/v3/market/fills",
+            {"category": "USDT-FUTURES", "symbol": normalized, "limit": str(limit)},
+        )
+        rows = payload.get("data")
+        if not isinstance(rows, list) or not rows:
+            raise BitgetMarketDataError("Bitget recent public fills response is empty or malformed")
+        processed_at = datetime.now(UTC)
+        observations = []
+        try:
+            for row in reversed(rows):
+                if not isinstance(row, dict):
+                    raise ValueError("Bitget trade row must be an object")
+                observations.append(build_trade_observation(
+                    source=self.name, instrument=normalized, channel="rest_recent_trades",
+                    row=row, trade_id=row.get("execId"), event_time_ms=row.get("ts"),
+                    price=row.get("price"), quantity=row.get("size"), side=row.get("side"),
+                    received_at=received_at, processed_at=processed_at,
+                    source_clock="BITGET_PUBLIC_FILL_TS",
+                ))
+        except (ValueError, TypeError) as exc:
+            raise BitgetMarketDataError(f"Invalid Bitget public trade data: {exc}") from exc
+        return tuple(observations)
+
     def fetch_ohlcv(self, symbol: str, timeframe: str, limit: int = 200) -> list[OHLCV]:
         normalized = self._symbol(symbol)
         if timeframe not in _INTERVALS:
@@ -204,8 +237,9 @@ class BitgetMarketDataProvider(MarketDataProvider):
 
     def fetch_order_book(self, symbol: str, limit: int = 50) -> dict:
         normalized = self._symbol(symbol)
-        if not 1 <= limit <= 150:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 150:
             raise ValueError("order-book limit must be between 1 and 150")
+        received_at = datetime.now(UTC)
         payload = self._get_json(
             "/api/v2/mix/market/orderbook",
             {"productType": "USDT-FUTURES", "symbol": normalized, "limit": str(limit)},
@@ -213,4 +247,35 @@ class BitgetMarketDataProvider(MarketDataProvider):
         data = payload.get("data")
         if not isinstance(data, dict) or not data.get("bids") or not data.get("asks"):
             raise BitgetMarketDataError("Bitget order book is missing bid or ask levels")
-        return data
+        observed_at = None
+        timestamp_precision = None
+        source_clock = "BITGET_ORDERBOOK_TIME_UNAVAILABLE"
+        if data.get("ts") is not None:
+            try:
+                timestamp_ms = int(data["ts"])
+                if timestamp_ms <= 0:
+                    raise ValueError("timestamp must be positive")
+                observed_at = datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC)
+                timestamp_precision = "ms"
+                source_clock = "BITGET_ORDERBOOK_TS"
+            except (TypeError, ValueError, OverflowError, OSError) as exc:
+                raise BitgetMarketDataError("Bitget order book has invalid ts") from exc
+        processed_at = datetime.now(UTC)
+        raw_payload_hash = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        return {
+            **data,
+            "symbol": normalized,
+            "source": self.name,
+            "observed_at": observed_at.isoformat() if observed_at else None,
+            "received_at": received_at.isoformat(),
+            "processed_at": processed_at.isoformat(),
+            "timestamp_precision": timestamp_precision,
+            "timestamp_semantics": "ORDER_BOOK_SNAPSHOT_TIME" if observed_at else "UNKNOWN",
+            "source_clock": source_clock,
+            "source_timezone": "UTC",
+            "snapshot_kind": "REST_SNAPSHOT",
+            "raw_payload_hash": raw_payload_hash,
+            "source_timestamp_available": observed_at is not None,
+        }

@@ -9,7 +9,7 @@ inline <style> block from the backup folder.
 
 from __future__ import annotations
 
-import streamlit as st
+from atlas.ui._streamlit_compat import st
 
 # System-font stacks only: no external font download (works offline, no
 # third-party request from the dashboard). Inter / IBM Plex Mono are used when

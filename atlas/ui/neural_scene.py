@@ -11,7 +11,7 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
-import streamlit as st
+from atlas.ui._streamlit_compat import st
 
 from atlas.ui.neural_map import COLORS, ROSTER
 

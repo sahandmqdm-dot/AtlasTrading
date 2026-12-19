@@ -66,6 +66,51 @@ def test_backfill_resumes_checkpoint_and_keeps_live_independent(tmp_path):
     assert state is not None and state[0] is not None and state[1] is not None and state[2] is None
 
 
+
+def test_live_collection_certifies_latest_ohlcv_and_persists_lineage(tmp_path):
+    from dataclasses import replace
+
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    candle_time = now - timedelta(minutes=2)
+    candle = _candles(1, start=candle_time)[0]
+    candle = replace(
+        candle,
+        received_at=now - timedelta(minutes=1),
+        processed_at=now,
+        timestamp_precision="ms",
+        timestamp_semantics="CANDLE_OPEN_TIME",
+        source_clock="TEST_CANDLE_OPEN_TIME",
+        raw_payload_hash="feedface",
+    )
+    service = OHLCVCollectionService(
+        tmp_path / "data.sqlite", tmp_path / "state.sqlite",
+        provider=FakeProvider([candle]),
+        clock=lambda: now.timestamp(),
+    )
+    result = service.live_once("BTCUSDT", "1m", limit=1)
+    assert result["pit_eligible"] is True
+    assert result["temporal_integrity"]["state"] == "PASS"
+    persisted = service.dataset.get_observations("BTCUSDT", "1m")
+    assert len(persisted) == 1
+    assert persisted[0]["source_clock"] == "TEST_CANDLE_OPEN_TIME"
+    assert persisted[0]["raw_payload_hash"] == "feedface"
+
+
+def test_live_collection_keeps_raw_bar_but_blocks_pit_without_provenance(tmp_path):
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
+    candle = _candles(1, start=now - timedelta(minutes=2))[0]
+    service = OHLCVCollectionService(
+        tmp_path / "data.sqlite", tmp_path / "state.sqlite",
+        provider=FakeProvider([candle]),
+        clock=lambda: now.timestamp(),
+    )
+    result = service.live_once("BTCUSDT", "1m", limit=1)
+    assert result["added"] == 1
+    assert result["pit_eligible"] is False
+    assert result["temporal_integrity"]["state"] == "BLOCKED"
+    assert len(service.dataset.get_candles("BTCUSDT", "1m")) == 1
+
+
 def test_backfill_refuses_changed_range_without_new_state_db(tmp_path):
     candles = _candles(5)
     service = OHLCVCollectionService(

@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
+from atlas.market_data.trade_adapter_utils import build_trade_observation
 
 _INTERVALS = {
     "1m": "1m",
@@ -61,6 +62,7 @@ class OKXMarketDataProvider(MarketDataProvider):
             open_interest=True,
             liquidations=True,
             order_book=True,
+            public_trades=True,
         )
 
     def _get_json(self, path: str, params: dict[str, str] | None = None) -> dict:
@@ -657,6 +659,36 @@ class OKXMarketDataProvider(MarketDataProvider):
             raise OKXMarketDataError("OKX returned no live USDT linear perpetual symbols")
         return sorted(symbols)
 
+    def fetch_public_trades(self, symbol: str, *, limit: int = 100):
+        """Fetch latest public trades for a USDT linear swap."""
+        instrument_id = self._instrument_id(symbol)
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+            raise ValueError("limit must be between 1 and 500")
+        received_at = datetime.now(UTC)
+        payload = self._get_json(
+            "/api/v5/market/trades",
+            {"instId": instrument_id, "limit": str(limit)},
+        )
+        rows = payload.get("data")
+        if not isinstance(rows, list) or not rows:
+            raise OKXMarketDataError("OKX recent trades response is empty or malformed")
+        processed_at = datetime.now(UTC)
+        observations = []
+        try:
+            for row in reversed(rows):
+                if not isinstance(row, dict) or str(row.get("instId", "")).upper() != instrument_id:
+                    raise ValueError("OKX trade row belongs to a different instrument")
+                observations.append(build_trade_observation(
+                    source=self.name, instrument=instrument_id, channel="rest_recent_trades",
+                    row=row, trade_id=row.get("tradeId"), event_time_ms=row.get("ts"),
+                    price=row.get("px"), quantity=row.get("sz"), side=row.get("side"),
+                    received_at=received_at, processed_at=processed_at,
+                    source_clock="OKX_PUBLIC_TRADE_TS",
+                ))
+        except (ValueError, TypeError) as exc:
+            raise OKXMarketDataError(f"Invalid OKX public trade data: {exc}") from exc
+        return tuple(observations)
+
     def fetch_ohlcv(
         self, symbol: str, timeframe: str, limit: int = 200, *,
         start_time_ms: int | None = None, end_time_ms: int | None = None,
@@ -750,8 +782,11 @@ class OKXMarketDataProvider(MarketDataProvider):
                             f"okx:linear:{instrument_id}:{_INTERVALS[timeframe]}:{timestamp_ms}"
                         ),
                         received_at=page_received_at,
+                        processed_at=datetime.now(UTC),
                         timestamp_precision="ms",
                         raw_payload_hash=page_hash,
+                        timestamp_semantics="CANDLE_OPEN_TIME",
+                        source_clock="OKX_CANDLE_OPEN_TIME",
                     )
 
                 oldest_timestamp = min(page_timestamps)

@@ -1,6 +1,24 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Python = Join-Path $Root ".venv\Scripts\python.exe"
+$PythonSource = "VENV"
+if (-not (Test-Path -LiteralPath $Python)) {
+    $PythonCommand = Get-Command python.exe -ErrorAction SilentlyContinue
+    if (-not $PythonCommand -or -not $PythonCommand.Source) {
+        throw "Neither Atlas venv Python nor a PATH Python interpreter is available."
+    }
+    $Python = $PythonCommand.Source
+    $PythonSource = "PATH_FALLBACK"
+}
+Push-Location $Root
+try {
+    $PythonVersion = & $Python -c "import sys; import atlas.market_data.clock_authority; print(sys.version.split()[0])"
+    if ($LASTEXITCODE -ne 0 -or -not $PythonVersion) {
+        throw "Selected Python cannot import Atlas Clock Authority dependencies."
+    }
+} finally {
+    Pop-Location
+}
 $PidFile = Join-Path $Root "runtime\state\clock_authority_runner.pid"
 $Database = Join-Path $Root "runtime\clock_authority.sqlite3"
 $LogDir = Join-Path $Root "runtime\logs"
@@ -8,7 +26,7 @@ $StdoutLog = Join-Path $LogDir "clock-authority.stdout.log"
 $StderrLog = Join-Path $LogDir "clock-authority.stderr.log"
 
 if (-not (Test-Path -LiteralPath $Python)) {
-    throw "Atlas virtual-environment Python was not found."
+    throw "Selected Atlas Python interpreter was not found: $Python"
 }
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $PidFile), $LogDir | Out-Null
 
@@ -69,6 +87,8 @@ if (-not (Get-Process -Id $process.Id -ErrorAction SilentlyContinue)) {
     status = "STARTED"
     pid = $process.Id
     interval_seconds = 60
+    python_source = $PythonSource
+    python_version = $PythonVersion.Trim()
     database = $Database
     stdout_logging = "REDIRECTED_TO_FILE"
     journal = "APPEND_ONLY_SQLITE"

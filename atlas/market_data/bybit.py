@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabilities
+from atlas.market_data.trade_adapter_utils import build_trade_observation
 from atlas.market_data.snapshot import (
     FundingObservation,
     FuturesRiskTier,
@@ -64,8 +65,8 @@ class BybitMarketDataProvider(MarketDataProvider):
 
     def capabilities(self) -> ProviderCapabilities:
         if self.market_type == "spot":
-            return ProviderCapabilities(spot_ohlcv=True, spot_ticker=True)
-        return ProviderCapabilities(futures_ohlcv=True, funding_rate=True, open_interest=True)
+            return ProviderCapabilities(spot_ohlcv=True, spot_ticker=True, public_trades=True)
+        return ProviderCapabilities(futures_ohlcv=True, funding_rate=True, open_interest=True, public_trades=True)
 
     def _get_json(self, path: str, params: dict[str, str]) -> dict:
         url = f"{self.base_url}{path}?{urlencode(params)}"
@@ -420,6 +421,42 @@ class BybitMarketDataProvider(MarketDataProvider):
         """Backward-compatible tier tuple; use fetch_risk_tier_snapshot for lineage."""
         return self.fetch_risk_tier_snapshot(symbol).tiers
 
+    def fetch_public_trades(self, symbol: str, *, limit: int | None = None):
+        """Fetch recent public trades for this adapter's configured market."""
+        normalized = symbol.strip().upper().replace("/", "")
+        if not re.fullmatch(r"[A-Z0-9]{5,30}", normalized):
+            raise ValueError("symbol must contain 5-30 alphanumeric characters")
+        maximum = 60 if self.market_type == "spot" else 1000
+        selected_limit = maximum if limit is None else limit
+        if isinstance(selected_limit, bool) or not isinstance(selected_limit, int) or not 1 <= selected_limit <= maximum:
+            raise ValueError(f"limit must be between 1 and {maximum}")
+        received_at = datetime.now(UTC)
+        payload = self._get_json(
+            "/v5/market/recent-trade",
+            {"category": self.market_type, "symbol": normalized, "limit": str(selected_limit)},
+        )
+        rows = payload.get("result", {}).get("list")
+        if not isinstance(rows, list) or not rows:
+            raise BybitMarketDataError("Bybit recent trades response is empty or malformed")
+        processed_at = datetime.now(UTC)
+        observations = []
+        try:
+            # REST recent-trade endpoints return newest first; reverse only the
+            # provider sequence so the canonical stream is chronological.
+            for row in reversed(rows):
+                if not isinstance(row, dict) or str(row.get("symbol", "")).upper() != normalized:
+                    raise ValueError("Bybit trade row belongs to a different instrument")
+                observations.append(build_trade_observation(
+                    source=self.name, instrument=normalized, channel="rest_recent_trades",
+                    row=row, trade_id=row.get("execId"), event_time_ms=row.get("time"),
+                    price=row.get("price"), quantity=row.get("size"), side=row.get("side"),
+                    received_at=received_at, processed_at=processed_at,
+                    source_clock="BYBIT_PUBLIC_TRADE_TIME",
+                ))
+        except (ValueError, TypeError) as exc:
+            raise BybitMarketDataError(f"Invalid Bybit public trade data: {exc}") from exc
+        return tuple(observations)
+
     def fetch_ohlcv(
         self, symbol: str, timeframe: str, limit: int = 200, *,
         start_time_ms: int | None = None, end_time_ms: int | None = None,
@@ -488,8 +525,11 @@ class BybitMarketDataProvider(MarketDataProvider):
                             f"{_INTERVALS[timeframe]}:{int(row[0])}"
                         ),
                         received_at=received_at,
+                        processed_at=datetime.now(UTC),
                         timestamp_precision="ms",
                         raw_payload_hash=raw_payload_hash,
+                        timestamp_semantics="CANDLE_OPEN_TIME",
+                        source_clock="BYBIT_KLINE_OPEN_TIME",
                     )
                 )
         except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:

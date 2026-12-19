@@ -26,7 +26,7 @@ def _report(status="RESEARCH"):
 def test_render_validation_report_shows_research_warning_and_metrics(monkeypatch):
     fake_column = SimpleNamespace(metric=Mock())
     monkeypatch.setattr(validation_panel.st, "columns", lambda n: [fake_column] * n)
-    for name in ("success", "warning", "error", "write", "caption", "dataframe"):
+    for name in ("success", "warning", "error", "write", "caption", "dataframe", "metric"):
         monkeypatch.setattr(validation_panel.st, name, Mock())
     validation_panel.render_validation_report(_report())
     validation_panel.st.warning.assert_called_once()
@@ -39,7 +39,7 @@ def test_render_validation_report_shows_research_warning_and_metrics(monkeypatch
 def test_render_validation_report_uses_success_for_paper_approval(monkeypatch):
     fake_column = SimpleNamespace(metric=Mock())
     monkeypatch.setattr(validation_panel.st, "columns", lambda n: [fake_column] * n)
-    for name in ("success", "warning", "error", "write", "caption", "dataframe"):
+    for name in ("success", "warning", "error", "write", "caption", "dataframe", "metric"):
         monkeypatch.setattr(validation_panel.st, name, Mock())
     report = _report("PAPER_APPROVED")
     validation_panel.render_validation_report(report)
