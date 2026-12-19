@@ -33,7 +33,7 @@ class MarketScan:
     latest_timestamp: datetime
     data_age_seconds: float
     data_quality: SafetyCheck
-    context: dict[str, float | str | bool]
+    context: dict[str, float | int | str | bool]
     agent_results: tuple[AgentResult, ...]
     consensus: AgentResult
     directional_signal: object
@@ -78,7 +78,7 @@ def _rsi(closes: list[float], period: int = 14) -> float:
     return 100.0 - (100.0 / (1.0 + relative_strength))
 
 
-def _build_context(candles: list[OHLCV]) -> dict[str, float | str | bool]:
+def _build_context(candles: list[OHLCV]) -> dict[str, float | int | str | bool]:
     closes = [float(candle.close) for candle in candles]
     highs = [float(candle.high) for candle in candles]
     lows = [float(candle.low) for candle in candles]
@@ -227,11 +227,26 @@ def analyze_candles(
     now: datetime | None = None,
     market_metrics: dict[str, float | int] | None = None,
     verified_futures_provider: str | None = None,
+    required_evidence: tuple[str, ...] | list[str] = (),
+    order_book_gate: dict[str, object] | None = None,
 ) -> MarketScan:
     if len(candles) < 30:
         raise ValueError("At least 30 confirmed candles are required for agent analysis")
     if max_age_seconds <= 0:
         raise ValueError("max_age_seconds must be positive")
+    if not isinstance(required_evidence, (tuple, list)):
+        raise ValueError("required_evidence must be a tuple or list of evidence names")
+    if any(not isinstance(item, str) or not item.strip() for item in required_evidence):
+        raise ValueError("required_evidence contains an invalid evidence name")
+    normalized_requirements = tuple(item.strip().lower() for item in required_evidence)
+    if len(set(normalized_requirements)) != len(normalized_requirements):
+        raise ValueError("required_evidence contains duplicate names")
+    unsupported_requirements = set(normalized_requirements) - {"order_book"}
+    if unsupported_requirements:
+        raise ValueError(
+            "Unsupported required evidence: " + ", ".join(sorted(unsupported_requirements))
+        )
+    requires_order_book = "order_book" in normalized_requirements
     ordered = sorted(candles, key=lambda candle: candle.timestamp)
     for candle in ordered:
         if candle.timestamp.tzinfo is None or candle.timestamp.utcoffset() is None:
@@ -327,6 +342,58 @@ def analyze_candles(
         is_supported=provider_supported,
         source_is_mock=source.lower().startswith("mock"),
     )
+
+    order_book_gate_ok = not requires_order_book
+    order_book_gate_reasons: tuple[str, ...] = ()
+    context["order_book_required"] = requires_order_book
+    context["order_book_gate_state"] = "NOT_REQUIRED" if not requires_order_book else "BLOCKED"
+    if requires_order_book:
+        gate = order_book_gate if isinstance(order_book_gate, dict) else {}
+        reasons: list[str] = []
+        age = gate.get("event_age_seconds")
+        sequence = gate.get("last_sequence")
+        age_valid = (
+            isinstance(age, (int, float))
+            and not isinstance(age, bool)
+            and isfinite(float(age))
+            and 0 <= float(age) <= 2.0
+        )
+        sequence_valid = (
+            isinstance(sequence, int) and not isinstance(sequence, bool) and sequence >= 0
+        )
+        gate_checks = {
+            "pit_eligible": gate.get("pit_eligible") is True,
+            "state": gate.get("state") == "PASS",
+            "source": gate.get("source") == "bybit",
+            "instrument": gate.get("instrument") == latest.symbol,
+            "sequence_state": gate.get("sequence_state") == "SYNCHRONIZED",
+            "last_event_kind": gate.get("last_event_kind") in {"SNAPSHOT", "BYBIT_DELTA"},
+            "sequence": sequence_valid,
+            "freshness": age_valid,
+            "journal_hash": gate.get("journal_hash_valid") is True,
+            "clock_authority": gate.get("clock_authority_allowed") is True,
+        }
+        reasons.extend(
+            f"order_book_gate:{name}_failed" for name, passed in gate_checks.items() if not passed
+        )
+        supplied_reasons = gate.get("reasons", ())
+        if isinstance(supplied_reasons, (list, tuple)):
+            reasons.extend(
+                f"order_book_gate:{str(item)[:160]}"
+                for item in supplied_reasons
+                if isinstance(item, str) and item.strip()
+            )
+        order_book_gate_ok = not reasons
+        order_book_gate_reasons = tuple(dict.fromkeys(reasons))
+        context["order_book_gate_state"] = "PASS" if order_book_gate_ok else "BLOCKED"
+        if isinstance(age, (int, float)) and not isinstance(age, bool) and isfinite(float(age)):
+            context["order_book_event_age_seconds"] = float(age)
+        if sequence_valid:
+            context["order_book_sequence"] = sequence
+        if not order_book_gate_ok:
+            context["risk_ok"] = False
+
+    evidence_allowed = quality.allowed and order_book_gate_ok
     # Run the fixed fifteen-specialist roster once, in stable order. Never
     # silently accept a partial roster or a duplicate identity.
     specialists = build_default_agents()
@@ -380,6 +447,16 @@ def analyze_candles(
     if not quality.allowed:
         data_veto = AgentResult("data_quality", SignalSide.HOLD, 0.0, False, True, quality.reasons)
         adjudication_reports.append(data_veto)
+    if requires_order_book and not order_book_gate_ok:
+        order_book_veto = AgentResult(
+            "order_book_quality",
+            SignalSide.HOLD,
+            0.0,
+            False,
+            True,
+            order_book_gate_reasons or ("required order-book PIT gate unavailable",),
+        )
+        adjudication_reports.append(order_book_veto)
     if independence_audit.status != "VALID":
         independence_veto = AgentResult(
             "consensus_independence",
@@ -395,11 +472,11 @@ def analyze_candles(
     consensus = decide(adjudication_results)
     from atlas.trading.signals import generate_signal
 
-    directional_signal = generate_signal(ordered, data_valid=quality.allowed)
+    directional_signal = generate_signal(ordered, data_valid=evidence_allowed)
     from atlas.trading.strategy_plans import build_futures_scenarios
 
     scenarios = None
-    if quality.allowed:
+    if evidence_allowed:
         try:
             scenarios = build_futures_scenarios(ordered, data_valid=True)
         except ValueError:

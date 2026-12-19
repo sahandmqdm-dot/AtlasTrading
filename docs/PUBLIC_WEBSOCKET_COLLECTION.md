@@ -62,10 +62,11 @@ This validates short-session protocol compatibility, reconstruction, persistence
 ## Known boundaries
 
 1. Bybit level-50 order book is wired end-to-end to its journal and in-memory reconstructor. The reconstructed book is currently process-local; a restarted process deliberately requires a new exchange snapshot rather than replaying a journal into a trading consumer.
-2. The central API exposes the combined Clock Authority + Bybit order-book PIT gate, but the 15-agent consensus and Risk Engine do not yet consume this gate as a strategy-specific required-evidence input.
-3. Bitget order-book, OKX WebSocket, and Nobitex WebSocket order-book clients remain unimplemented.
-4. Bybit's stream provides the subscribed depth only. Levels outside that depth are unknown and must not be represented as full-depth liquidity.
-5. The collector stores public market data only. It never uses credentials or sends orders.
+2. `analyze_candles` now accepts `required_evidence=("order_book",)` plus the PIT-gate payload. A failed/missing/mismatched gate adds a hard `order_book_quality` veto to the orchestrator and final adjudicator, sets `risk_ok=False`, and suppresses directional signals and scenario plans. Strategies that do not declare this requirement are not globally blocked. The calling strategy must explicitly declare the requirement; no blanket default has been imposed.
+3. The separate downstream FuturesRiskEngine/execution integration is not certified by this gate. No order authorization is granted.
+4. Bitget order-book, OKX WebSocket, and Nobitex WebSocket order-book clients remain unimplemented.
+5. Bybit's stream provides the subscribed depth only. Levels outside that depth are unknown and must not be represented as full-depth liquidity.
+6. The collector stores public market data only. It never uses credentials or sends orders.
 
 ## Tests
 

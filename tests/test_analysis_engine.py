@@ -304,6 +304,7 @@ def test_specialist_runtime_failure_is_a_hard_veto_and_is_audited(monkeypatch):
     assert scan.final_decision is not None
     assert scan.final_decision.status == "VETO"
 
+
 def test_engine_independence_audit_is_a_hard_gate(monkeypatch):
     from types import SimpleNamespace
 
@@ -352,3 +353,124 @@ def test_engine_surfaces_specialist_execution_failure_reason(monkeypatch):
     assert "controlled test failure" in failed.reasons[0]
     assert scan.audit is not None
     assert scan.audit.failed_specialists == ("market_regime",)
+
+
+def _bybit_candles() -> list[OHLCV]:
+    rows = _candles(source="bybit")
+    return [
+        OHLCV(
+            timestamp=row.timestamp,
+            open=row.open,
+            high=row.high,
+            low=row.low,
+            close=row.close,
+            volume=row.volume,
+            symbol="BTCUSDT",
+            timeframe=row.timeframe,
+            source=row.source,
+        )
+        for row in rows
+    ]
+
+
+def _valid_order_book_gate() -> dict[str, object]:
+    return {
+        "state": "PASS",
+        "pit_eligible": True,
+        "source": "bybit",
+        "instrument": "BTCUSDT",
+        "sequence_state": "SYNCHRONIZED",
+        "last_sequence": 101,
+        "last_event_kind": "BYBIT_DELTA",
+        "event_age_seconds": 0.1,
+        "journal_hash_valid": True,
+        "clock_authority_allowed": True,
+        "reasons": [],
+    }
+
+
+def test_required_order_book_gate_blocks_consensus_and_scenarios_when_missing():
+    rows = _bybit_candles()
+    scan = analyze_candles(
+        rows,
+        now=rows[-1].timestamp + timedelta(seconds=10),
+        verified_futures_provider="bybit:linear",
+        required_evidence=("order_book",),
+    )
+    assert scan.data_quality.allowed is True
+    assert len(scan.agent_results) == 15
+    assert scan.consensus.veto is True
+    assert scan.final_decision is not None
+    assert scan.final_decision.status == "VETO"
+    assert any("order_book_quality" in item for item in scan.final_decision.evidence_against)
+    assert scan.context["order_book_gate_state"] == "BLOCKED"
+    assert scan.context["risk_ok"] is False
+    assert scan.scenarios is None
+    assert scan.directional_signal.direction is None
+
+
+def test_required_order_book_gate_passes_for_matching_fresh_hashed_stream():
+    rows = _bybit_candles()
+    scan = analyze_candles(
+        rows,
+        now=rows[-1].timestamp + timedelta(seconds=10),
+        verified_futures_provider="bybit:linear",
+        required_evidence=("order_book",),
+        order_book_gate=_valid_order_book_gate(),
+    )
+    assert scan.context["order_book_gate_state"] == "PASS"
+    assert scan.context["order_book_required"] is True
+    assert scan.context["order_book_sequence"] == 101
+    assert scan.context["risk_ok"] is True
+    assert scan.consensus.veto is False
+    assert scan.scenarios is not None
+
+
+def test_order_book_gate_is_not_a_global_requirement_for_other_strategies():
+    rows = _bybit_candles()
+    scan = analyze_candles(
+        rows,
+        now=rows[-1].timestamp + timedelta(seconds=10),
+        verified_futures_provider="bybit:linear",
+        order_book_gate={"state": "BLOCKED", "pit_eligible": False},
+    )
+    assert scan.context["order_book_gate_state"] == "NOT_REQUIRED"
+    assert scan.context["order_book_required"] is False
+    assert scan.consensus.veto is False
+    assert scan.scenarios is not None
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("instrument", "ETHUSDT"),
+        ("sequence_state", "RESNAPSHOT_REQUIRED"),
+        ("journal_hash_valid", False),
+        ("clock_authority_allowed", False),
+        ("event_age_seconds", 2.5),
+        ("last_event_kind", "STREAM_RESET"),
+    ],
+)
+def test_required_order_book_gate_rejects_mismatched_or_invalid_evidence(field, value):
+    rows = _bybit_candles()
+    gate = _valid_order_book_gate()
+    gate[field] = value
+    scan = analyze_candles(
+        rows,
+        now=rows[-1].timestamp + timedelta(seconds=10),
+        verified_futures_provider="bybit:linear",
+        required_evidence=("order_book",),
+        order_book_gate=gate,
+    )
+    assert scan.consensus.veto is True
+    assert scan.context["order_book_gate_state"] == "BLOCKED"
+    assert scan.final_decision is not None
+    assert scan.final_decision.status == "VETO"
+
+
+def test_required_evidence_rejects_unknown_or_duplicate_names():
+    rows = _bybit_candles()
+    with pytest.raises(ValueError, match="Unsupported required evidence"):
+        analyze_candles(rows, required_evidence=("open_interest",))
+    with pytest.raises(ValueError, match="duplicate"):
+        analyze_candles(rows, required_evidence=("order_book", "order_book"))
