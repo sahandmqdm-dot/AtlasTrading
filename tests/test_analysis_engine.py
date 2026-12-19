@@ -500,7 +500,11 @@ def test_order_book_pit_gate_evaluator_output_is_consumed_by_analysis_engine(tmp
         timestamp_precision="ms",
         source_clock="BYBIT_ORDERBOOK_CTS",
         sequence=100,
-        raw_payload={"type": "snapshot", "data": {"u": 100}},
+        raw_payload={
+            "type": "snapshot",
+            "data": {"s": "BTCUSDT", "u": 100},
+            "cts": int((reference_time - timedelta(milliseconds=100)).timestamp() * 1000),
+        },
         as_of=reference_time,
         max_age_seconds=5,
     )
@@ -512,7 +516,11 @@ def test_order_book_pit_gate_evaluator_output_is_consumed_by_analysis_engine(tmp
         received_at=reference_time - timedelta(milliseconds=10),
         processed_at=reference_time,
         timestamp_precision="ms",
-        raw_payload={"type": "delta", "data": {"u": 101}},
+        raw_payload={
+            "type": "delta",
+            "data": {"s": "BTCUSDT", "u": 101},
+            "cts": int((reference_time - timedelta(milliseconds=20)).timestamp() * 1000),
+        },
         reconstruction_accepted=True,
         reconstruction_reason="delta applied",
     )

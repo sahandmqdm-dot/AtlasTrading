@@ -23,7 +23,11 @@ def _snapshot(journal, now):
         timestamp_precision="ms",
         source_clock="BYBIT_ORDERBOOK_CTS",
         sequence=100,
-        raw_payload={"type": "snapshot", "data": {"u": 100}},
+        raw_payload={
+            "type": "snapshot",
+            "data": {"s": "BTCUSDT", "u": 100},
+            "cts": int((now - timedelta(milliseconds=100)).timestamp() * 1000),
+        },
         as_of=now,
         max_age_seconds=5,
     )
@@ -35,7 +39,11 @@ def _snapshot(journal, now):
         received_at=now - timedelta(milliseconds=10),
         processed_at=now,
         timestamp_precision="ms",
-        raw_payload={"type": "delta", "data": {"u": 101}},
+        raw_payload={
+            "type": "delta",
+            "data": {"s": "BTCUSDT", "u": 101},
+            "cts": int((now - timedelta(milliseconds=20)).timestamp() * 1000),
+        },
         reconstruction_accepted=True,
         reconstruction_reason="delta applied",
     )
@@ -152,7 +160,11 @@ def test_order_book_gate_blocks_stale_accepted_event(tmp_path):
         timestamp_precision="ms",
         source_clock="BYBIT_ORDERBOOK_CTS",
         sequence=100,
-        raw_payload={"type": "snapshot", "data": {"u": 100}},
+        raw_payload={
+            "type": "snapshot",
+            "data": {"s": "BTCUSDT", "u": 100},
+            "cts": int(old.timestamp() * 1000),
+        },
         as_of=old,
         max_age_seconds=20,
     )
@@ -164,7 +176,11 @@ def test_order_book_gate_blocks_stale_accepted_event(tmp_path):
         received_at=old,
         processed_at=old,
         timestamp_precision="ms",
-        raw_payload={"type": "delta", "data": {"u": 101}},
+        raw_payload={
+            "type": "delta",
+            "data": {"s": "BTCUSDT", "u": 101},
+            "cts": int(old.timestamp() * 1000),
+        },
         reconstruction_accepted=True,
         reconstruction_reason="delta applied",
     )
@@ -178,3 +194,28 @@ def test_order_book_gate_blocks_stale_accepted_event(tmp_path):
     )
     assert result.pit_eligible is False
     assert "latest accepted order-book event is stale" in result.reasons
+
+
+def test_order_book_gate_detects_sequence_column_tampering_against_raw_u(tmp_path):
+    path = tmp_path / "book.sqlite3"
+    journal = OrderBookJournal(path)
+    now = datetime.now(UTC)
+    _snapshot(journal, now)
+    db = sqlite3.connect(path)
+    db.execute("DROP TRIGGER order_book_journal_no_update")
+    db.execute("UPDATE order_book_events SET sequence=102 WHERE event_kind='BYBIT_DELTA'")
+    db.commit()
+    db.close()
+
+    result = evaluate_order_book_pit_gate(
+        path,
+        source="bybit",
+        instrument="BTCUSDT",
+        clock_authority_gate=_clock_pass(),
+        now=now,
+    )
+    assert result.pit_eligible is False
+    assert result.sequence_state == "RESNAPSHOT_REQUIRED"
+    assert (
+        "order-book journal sequence metadata does not match replayed raw events" in result.reasons
+    )

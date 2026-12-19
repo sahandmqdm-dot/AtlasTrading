@@ -41,7 +41,8 @@ Omit `--duration-seconds` or set it to `0` to run until Ctrl+C. The shared API r
 - Central Clock Authority `PASS_FOR_LOCAL_TIMESTAMPING` status.
 - Synchronized order-book sequence state.
 - Freshness of the latest accepted snapshot/delta.
-- SHA-256 verification of the accepted raw payload.
+- SHA-256 verification of every raw event since the latest connection boundary.
+- Independent replay of raw Bybit `u` values, checking that stored sequence metadata matches the payload and that accepted deltas are consecutive.
 - Persisted stream-reset / sequence-gap state.
 
 HTTP 200 means order-book PIT eligibility only. HTTP 503 means blocked. This endpoint does not authorize strategy execution, risk, account access, or order submission. It is a provider-specific evidence gate, not a global switch for every strategy: strategies that do not require order-book evidence must not be blocked by its absence.

@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+
+def _nonnegative_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and value.isdecimal():
+        return int(value)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,11 +49,11 @@ def evaluate_order_book_pit_gate(
     now: datetime | None = None,
     max_event_age_seconds: float = 2.0,
 ) -> OrderBookGateResult:
-    """Certify a fresh accepted stream since its latest durable connection boundary.
+    """Replay the current stream's durable u-chain and certify only a fresh book.
 
-    The query streams journal rows rather than loading an unbounded session into
-    memory. A fresh STREAM_RESET boundary is mandatory: old persisted snapshots
-    can never certify a newly started or disconnected collector.
+    The query streams journal rows after the latest connection boundary. Raw
+    payload hashes, payload/column agreement, accepted flags, and sequence-state
+    transitions are revalidated rather than trusting stored summary columns.
     """
     if not source.strip() or not instrument.strip():
         raise ValueError("source and instrument are required")
@@ -115,44 +126,129 @@ def evaluate_order_book_pit_gate(
                FROM order_book_events
                WHERE rowid >= ?
                  AND lower(source)=lower(?) AND upper(instrument)=upper(?)
-               ORDER BY rowid DESC""",
+               ORDER BY rowid ASC""",
             (int(boundary[0]), source, instrument),
         )
         latest_kind: str | None = None
-        sequence_state = "UNAVAILABLE"
+        sequence_state = "WAITING_FOR_SNAPSHOT"
         last_sequence: int | None = None
         accepted_row: tuple[Any, ...] | None = None
         journal_hash_valid = True
+        sequence_metadata_valid = True
         event_count = 0
+
         for row in cursor:
             event_count += 1
-            if latest_kind is None:
-                latest_kind = row[0]
-                sequence_state = row[5]
+            (
+                event_kind,
+                _observed_at,
+                _received_at,
+                _processed_at,
+                stored_sequence,
+                stored_state,
+                accepted_flag,
+                integrity_state,
+                raw_hash,
+                raw_json,
+            ) = row
+            latest_kind = event_kind
+            accepted_flag_valid = accepted_flag in (0, 1)
+            if not accepted_flag_valid:
+                sequence_metadata_valid = False
+
             try:
-                digest = hashlib.sha256(row[9].encode("utf-8")).hexdigest()
-                if digest != row[8]:
+                digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+                if digest != raw_hash:
                     journal_hash_valid = False
-            except (AttributeError, TypeError):
+                payload = json.loads(raw_json)
+                if not isinstance(payload, dict):
+                    raise ValueError("raw payload must be an object")
+            except (AttributeError, TypeError, ValueError, json.JSONDecodeError):
                 journal_hash_valid = False
+                sequence_metadata_valid = False
+                sequence_state = "RESNAPSHOT_REQUIRED"
+                continue
+
+            if event_kind == "STREAM_RESET":
+                if (
+                    payload.get("event") != "STREAM_RESET"
+                    or stored_sequence is not None
+                    or integrity_state != "BLOCKED"
+                ):
+                    sequence_metadata_valid = False
+                sequence_state = "WAITING_FOR_SNAPSHOT"
+                last_sequence = None
+                expected_accepted = False
+            elif event_kind in {"SNAPSHOT", "BYBIT_DELTA"}:
+                data = payload.get("data")
+                raw_update_id = _nonnegative_int(data.get("u")) if isinstance(data, dict) else None
+                raw_cts = _nonnegative_int(payload.get("cts"))
+                message_type = payload.get("type")
+                expected_type = "snapshot" if event_kind == "SNAPSHOT" else "delta"
+                payload_valid = (
+                    message_type == expected_type
+                    and isinstance(data, dict)
+                    and data.get("s") == instrument
+                    and raw_update_id is not None
+                    and stored_sequence == raw_update_id
+                    and raw_cts is not None
+                )
+                if not payload_valid:
+                    sequence_metadata_valid = False
+                    sequence_state = "RESNAPSHOT_REQUIRED"
+                    expected_accepted = False
+                elif event_kind == "SNAPSHOT":
+                    expected_accepted = integrity_state == "PASS"
+                    if expected_accepted:
+                        sequence_state = "SYNCHRONIZED"
+                        last_sequence = raw_update_id
+                        accepted_row = row
+                    else:
+                        sequence_state = "WAITING_FOR_SNAPSHOT"
+                        last_sequence = None
+                elif bool(accepted_flag):
+                    expected_accepted = (
+                        integrity_state == "PASS"
+                        and sequence_state == "SYNCHRONIZED"
+                        and last_sequence is not None
+                        and raw_update_id == last_sequence + 1
+                        and raw_update_id != 1
+                    )
+                    if expected_accepted:
+                        last_sequence = raw_update_id
+                        accepted_row = row
+                    else:
+                        sequence_metadata_valid = False
+                        sequence_state = "RESNAPSHOT_REQUIRED"
+                else:
+                    expected_accepted = False
+                    if integrity_state != "BLOCKED":
+                        sequence_metadata_valid = False
+                    if raw_update_id == 1:
+                        sequence_state = "RESNAPSHOT_REQUIRED"
+                    elif (
+                        sequence_state == "SYNCHRONIZED"
+                        and last_sequence is not None
+                        and raw_update_id <= last_sequence
+                    ):
+                        # Duplicate/stale messages are retained but do not alter the book.
+                        pass
+                    else:
+                        sequence_state = "RESNAPSHOT_REQUIRED"
+            else:
+                sequence_metadata_valid = False
+                sequence_state = "RESNAPSHOT_REQUIRED"
+                expected_accepted = False
+
             if (
-                last_sequence is None
-                and row[6]
-                and row[0]
-                in {
-                    "SNAPSHOT",
-                    "BYBIT_DELTA",
-                    "DIFF",
-                }
+                not accepted_flag_valid
+                or bool(accepted_flag) != expected_accepted
+                or stored_state != sequence_state
             ):
-                last_sequence = int(row[4]) if row[4] is not None else None
-            if (
-                accepted_row is None
-                and row[6]
-                and row[7] == "PASS"
-                and row[0] in {"SNAPSHOT", "BYBIT_DELTA", "DIFF"}
-            ):
-                accepted_row = row
+                sequence_metadata_valid = False
+
+        if event_count == 0:
+            reasons.append("no order-book events exist after the latest stream-reset boundary")
     except sqlite3.Error as exc:
         return OrderBookGateResult(
             state="BLOCKED",
@@ -171,10 +267,10 @@ def evaluate_order_book_pit_gate(
     finally:
         db.close()
 
-    if event_count == 0:
-        reasons.append("no order-book events exist after the latest stream-reset boundary")
     if not journal_hash_valid:
         reasons.append("order-book journal contains a raw payload hash mismatch")
+    if not sequence_metadata_valid:
+        reasons.append("order-book journal sequence metadata does not match replayed raw events")
     if sequence_state != "SYNCHRONIZED":
         reasons.append(f"order-book sequence state is {sequence_state}, not SYNCHRONIZED")
 
@@ -220,7 +316,12 @@ def evaluate_order_book_pit_gate(
 
     if latest_kind == "STREAM_RESET":
         reasons.append("latest journal event is a stream reset")
-    pit_eligible = not reasons and sequence_state == "SYNCHRONIZED" and journal_hash_valid
+    pit_eligible = (
+        not reasons
+        and sequence_state == "SYNCHRONIZED"
+        and journal_hash_valid
+        and sequence_metadata_valid
+    )
     return OrderBookGateResult(
         state="PASS" if pit_eligible else "BLOCKED",
         pit_eligible=pit_eligible,
