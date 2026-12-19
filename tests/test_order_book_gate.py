@@ -219,3 +219,28 @@ def test_order_book_gate_detects_sequence_column_tampering_against_raw_u(tmp_pat
     assert (
         "order-book journal sequence metadata does not match replayed raw events" in result.reasons
     )
+
+
+def test_order_book_gate_detects_observed_time_tampering_against_raw_cts(tmp_path):
+    path = tmp_path / "book.sqlite3"
+    journal = OrderBookJournal(path)
+    now = datetime.now(UTC)
+    _snapshot(journal, now)
+    db = sqlite3.connect(path)
+    db.execute("DROP TRIGGER order_book_journal_no_update")
+    db.execute(
+        "UPDATE order_book_events SET observed_at=? WHERE event_kind='BYBIT_DELTA'",
+        (now.isoformat(),),
+    )
+    db.commit()
+    db.close()
+
+    result = evaluate_order_book_pit_gate(
+        path,
+        source="bybit",
+        instrument="BTCUSDT",
+        clock_authority_gate=_clock_pass(),
+        now=now,
+    )
+    assert result.pit_eligible is False
+    assert "stored event timestamp does not match raw exchange cts" in result.reasons

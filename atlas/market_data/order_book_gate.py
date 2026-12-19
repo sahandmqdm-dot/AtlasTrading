@@ -296,11 +296,15 @@ def evaluate_order_book_pit_gate(
             event_time = datetime.fromisoformat(observed_at)
             receive_time = datetime.fromisoformat(received_at)
             process_time = datetime.fromisoformat(processed_at)
+            raw_payload = json.loads(_raw_json)
+            raw_event_ms = _nonnegative_int(raw_payload.get("cts"))
             if any(
                 value.tzinfo is None or value.utcoffset() is None
                 for value in (event_time, receive_time, process_time)
             ):
                 raise ValueError("timestamps must be timezone-aware")
+            if raw_event_ms is None or abs(event_time.timestamp() * 1000 - raw_event_ms) > 1:
+                reasons.append("stored event timestamp does not match raw exchange cts")
             age = (current - event_time).total_seconds()
             if age < -5:
                 reasons.append("latest accepted order-book event is in the future")
