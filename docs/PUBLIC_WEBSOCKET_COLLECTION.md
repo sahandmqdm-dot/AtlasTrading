@@ -1,54 +1,85 @@
 # Public WebSocket Collection
 
-## Scope
+## Read-only trade streams
 
-This increment adds strict, read-only public WebSocket parsing for:
+The public trade collector supports:
 
-- Bybit V5 linear public trades and order-book messages.
+- Bybit V5 linear public trades.
 - Bitget V3 USDT-futures public trades.
 
-`PublicTradeWebSocketCollector` subscribes only to public trade data, persists normalized observations through the existing append-only `TradeJournal`, and reports connection/reconnect/quality counters. It has no credentials, private channel, order-entry endpoint, or order-submission method.
+`PublicTradeWebSocketCollector` uses the `websockets` asyncio client, application/transport heartbeat, bounded exponential reconnect with jitter, prompt cancellation, and append-only `TradeJournal` persistence. It has no credentials, private channel, order-entry endpoint, or order-submission method.
 
-## Runtime behavior
+## Bybit linear order-book stream
 
-- Uses the `websockets` asyncio client with transport ping/pong plus exchange application heartbeats.
-- Reconnects after transport or protocol failures using bounded exponential backoff and jitter.
-- A receive-idle deadline marks the stream disconnected; it is not silently treated as a healthy connection.
-- A stop request cancels a pending receive and interrupts reconnect backoff promptly; pending tasks are awaited/cancelled cleanly.
-- Subscription acknowledgements and unrelated Bybit order-book messages are not misclassified as trade events.
-- Exchange trade IDs and exchange event timestamps are retained. Receipt time is never substituted for missing exchange time.
-- Each normalized trade keeps its raw row and SHA-256 hash in the append-only journal.
-- Sequence is left unset for these public trade channels unless the provider contract documents a contiguous sequence. The collector does not invent continuity.
-- Raw messages that fail the journal's PIT audit are still retained, but `pit_eligible` remains false.
+`BybitOrderBookWebSocketCollector` subscribes only to `orderbook.{depth}.{symbol}` (default depth 50) and performs the complete in-process path:
 
-## Important boundaries
+1. Wait for the exchange's initial `snapshot`; no delta is applied before it.
+2. Validate exchange event time, receive/process timestamps, positive Decimal levels, sorted sides, non-crossed book and freshness.
+3. Install the snapshot in `OrderBookReconstructor` and persist it to `OrderBookJournal`.
+4. Apply deltas using the documented Bybit `u` update ID, requiring the next value to equal the last accepted update ID + 1.
+5. Apply zero-size level deletions and insert/update non-zero sizes using Decimal arithmetic.
+6. On a gap, crossed book, stale event, `u=1` reset signal, unexpected payload, transport failure or reconnect, block consumption and require a fresh snapshot.
+7. On graceful stop, persist a `STREAM_RESET` boundary and make the last in-memory book unavailable to future consumers.
 
-1. Bybit order-book messages have a strict parser and typed representation, but this increment does **not** yet connect them to the durable order-book journal or the in-memory reconstructor.
-2. Bybit's `u` update ID and `seq` cross sequence are preserved separately. The parser does not fabricate a `previous_sequence` pointer.
-3. Bitget order-book WebSocket parsing, OKX WebSocket transport, and Nobitex WebSocket transport are not included in this increment.
-4. Trade and order-book audit outcomes are not yet wired into the central Atlas PIT Gate, Consensus, or Risk Engine. This collector is an ingestion component, not a trading authorization.
-5. The 12-second Bybit live smoke test is a connectivity/ingestion check only; it is not a soak test, loss-recovery certification, or proof of exchange-wide completeness.
+Bybit's `seq` is preserved as a cross-sequence only. It is not required to be consecutive and is never used as a per-stream previous pointer. The raw delta journal rows keep `previous_sequence=NULL`; no provider `pu` field is fabricated.
+
+## Operational command
+
+Run from the AtlasTrading module root:
+
+```powershell
+$env:ATLAS_ORDER_BOOK_DB = "runtime/order_book.sqlite3"
+python scripts/collect_bybit_orderbook.py --symbol BTCUSDT --depth 50 --duration-seconds 60
+```
+
+Omit `--duration-seconds` or set it to `0` to run until Ctrl+C. The shared API reads the same database path from `ATLAS_ORDER_BOOK_DB`; otherwise it uses `{data_dir}/order_book.sqlite3`. Keep the collector and API on the same path.
+
+## Central read-only PIT gate
+
+`GET /api/v1/market-data/order-book/pit-gate?source=bybit&symbol=BTCUSDT` combines:
+
+- Central Clock Authority `PASS_FOR_LOCAL_TIMESTAMPING` status.
+- Synchronized order-book sequence state.
+- Freshness of the latest accepted snapshot/delta.
+- SHA-256 verification of the accepted raw payload.
+- Persisted stream-reset / sequence-gap state.
+
+HTTP 200 means order-book PIT eligibility only. HTTP 503 means blocked. This endpoint does not authorize strategy execution, risk, account access, or order submission. It is a provider-specific evidence gate, not a global switch for every strategy: strategies that do not require order-book evidence must not be blocked by its absence.
 
 ## Live smoke evidence (2026-12-19)
 
-Read-only mainnet public streams were exercised with temporary SQLite journals:
+Read-only Bybit BTCUSDT linear depth-50 stream, using a temporary SQLite journal:
 
-- Bybit BTCUSDT linear: 12 seconds, 1 connection, 63 trade messages, 188 trade observations inserted, 0 blocked batches, 0 reconnects.
-- Bitget BTCUSDT USDT-futures: 10 seconds, 1 connection, 116 trade messages, 216 trade observations inserted, 0 blocked batches, 0 reconnects.
+- Duration: 8 seconds.
+- Connections: 1; reconnects: 0.
+- Messages: 220 (1 snapshot + 219 deltas).
+- Accepted updates: 220; rejected updates: 0.
+- Final state after deliberate collector stop: `WAITING_FOR_SNAPSHOT`.
+- Journal events: 222 (connection reset + snapshot + 219 deltas + stop reset).
 
-These short checks validate protocol compatibility and basic ingestion only. They do not prove zero packet loss over long sessions, full historical completeness, order-book synchronization, or PIT Gate integration.
+This validates short-session protocol compatibility, reconstruction, persistence and safe shutdown. It is not a long-duration packet-loss certification or a proof of complete market depth.
+
+## Known boundaries
+
+1. Bybit level-50 order book is wired end-to-end to its journal and in-memory reconstructor. The reconstructed book is currently process-local; a restarted process deliberately requires a new exchange snapshot rather than replaying a journal into a trading consumer.
+2. The central API exposes the combined Clock Authority + Bybit order-book PIT gate, but the 15-agent consensus and Risk Engine do not yet consume this gate as a strategy-specific required-evidence input.
+3. Bitget order-book, OKX WebSocket, and Nobitex WebSocket order-book clients remain unimplemented.
+4. Bybit's stream provides the subscribed depth only. Levels outside that depth are unknown and must not be represented as full-depth liquidity.
+5. The collector stores public market data only. It never uses credentials or sends orders.
 
 ## Tests
 
 ```powershell
-python -m pytest -q tests/test_public_websocket_protocols.py
-python -m ruff check atlas/market_data/public_websocket_protocols.py atlas/research/public_websocket_collection.py tests/test_public_websocket_protocols.py
+python -m pytest -q tests/test_order_book_gate.py tests/test_order_book_journal.py tests/test_order_book_reconstruction.py tests/test_public_websocket_protocols.py
+python -m ruff check atlas/market_data/order_book_gate.py atlas/market_data/order_book_journal.py atlas/market_data/order_book_reconstruction.py atlas/market_data/public_websocket_protocols.py atlas/research/public_websocket_collection.py scripts/collect_bybit_orderbook.py
 ```
 
 ## Official protocol references
 
-- Bybit V5 public linear endpoint and connection: https://bybit-exchange.github.io/docs/v5/ws/connect
+- Bybit V5 public linear endpoint: https://bybit-exchange.github.io/docs/v5/ws/connect
 - Bybit public trades: https://bybit-exchange.github.io/docs/v5/websocket/public/trade
-- Bybit order book: https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook
+- Bybit level-1/50/200/1000 order book: https://bybit-exchange.github.io/docs/v5/websocket/public/orderbook
+- Bybit official order-book update-ID continuity guidance: https://bybit-exchange.github.io/docs/zh-TW/v5/websocket/public/orderbook
+- Bybit full-depth REST-snapshot + delta synchronization: https://bybit-exchange.github.io/docs/v5/websocket/public/full-ob
 - Bitget public trades: https://www.bitget.com/legacy-docs/uta/websocket/public/New-Trades-Channel
 - Bitget V3 public WebSocket quick start: https://www.bitget.com/docs/uta/quick-start

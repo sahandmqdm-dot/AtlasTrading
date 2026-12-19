@@ -115,6 +115,7 @@ def test_health_is_minimal_and_never_advertises_live_execution(tmp_path: Path) -
         "clock-health-summary.v1",
         "clock-authority-status.v1",
         "clock-authority-ingestion-gate.v1",
+        "order-book-pit-gate.v1",
         "apex-snapshot-research.v1",
         "futures-universe-catalog.v1",
         "market-context.v1",
@@ -1529,3 +1530,81 @@ def test_clock_authority_ingestion_gate_requires_three_stable_cycles(tmp_path):
     assert status == 503
     assert payload["timestamp_ingestion_allowed"] is False
     assert "CLOCK_AUTHORITY_STABILITY_QUORUM_PENDING" in payload["reasons"]
+
+
+
+def test_order_book_pit_gate_is_authenticated_and_fails_closed(tmp_path, monkeypatch):
+    monkeypatch.delenv("ATLAS_ORDER_BOOK_DB", raising=False)
+    app = create_app(api_token="o" * 40, data_dir=tmp_path)
+    denied_status, denied = request(app, "/api/v1/market-data/order-book/pit-gate")
+    assert denied_status == 401
+    assert denied["error"] == "unauthorized"
+
+    _write_clock_authority_cycle(tmp_path)
+    status, payload = request(
+        app,
+        "/api/v1/market-data/order-book/pit-gate?symbol=BTCUSDT",
+        {"Authorization": "Bearer " + "o" * 40},
+    )
+    assert status == 503
+    assert payload["schema"] == "atlas.order-book.pit-gate.v1"
+    assert payload["pit_eligible"] is False
+    assert payload["clock_authority_gate"]["timestamp_ingestion_allowed"] is True
+    assert payload["execution_authorized"] is False
+    assert payload["order_submission_enabled"] is False
+
+
+def test_order_book_pit_gate_passes_only_with_live_reconstructed_book_and_clock(
+    tmp_path, monkeypatch
+):
+    from atlas.market_data.order_book_journal import OrderBookJournal
+
+    monkeypatch.delenv("ATLAS_ORDER_BOOK_DB", raising=False)
+    _write_clock_authority_cycle(tmp_path)
+    now = datetime.now(UTC)
+    journal = OrderBookJournal(tmp_path / "order_book.sqlite3")
+    journal.invalidate_stream(
+        source="bybit",
+        instrument="BTCUSDT",
+        received_at=now,
+        reason="test connection boundary",
+    )
+    journal.record_snapshot(
+        source="bybit",
+        instrument="BTCUSDT",
+        bids=[["99", "2"]],
+        asks=[["101", "3"]],
+        observed_at=now - timedelta(milliseconds=100),
+        received_at=now - timedelta(milliseconds=50),
+        processed_at=now - timedelta(milliseconds=25),
+        timestamp_precision="ms",
+        source_clock="BYBIT_ORDERBOOK_CTS",
+        sequence=100,
+        raw_payload={"type": "snapshot", "data": {"u": 100}},
+        as_of=now,
+        max_age_seconds=5,
+    )
+    journal.record_bybit_delta(
+        source="bybit",
+        instrument="BTCUSDT",
+        update_id=101,
+        observed_at=now - timedelta(milliseconds=20),
+        received_at=now - timedelta(milliseconds=10),
+        processed_at=now,
+        timestamp_precision="ms",
+        raw_payload={"type": "delta", "data": {"u": 101}},
+        reconstruction_accepted=True,
+        reconstruction_reason="delta applied",
+    )
+
+    status, payload = request(
+        create_app(api_token="p" * 40, data_dir=tmp_path),
+        "/api/v1/market-data/order-book/pit-gate?symbol=BTCUSDT",
+        {"Authorization": "Bearer " + "p" * 40},
+    )
+    assert status == 200
+    assert payload["pit_eligible"] is True
+    assert payload["sequence_state"] == "SYNCHRONIZED"
+    assert payload["last_sequence"] == 101
+    assert payload["clock_authority_allowed"] is True
+    assert payload["execution_authorized"] is False

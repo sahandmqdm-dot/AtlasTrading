@@ -132,3 +132,35 @@ def test_invalid_snapshot_cannot_be_consumed():
     assert result.accepted is False
     with pytest.raises(RuntimeError):
         target.snapshot()
+
+
+def test_bybit_update_id_requires_consecutive_u_and_ignores_stale(tmp_path):
+    target = book()
+    result = target.install_snapshot(
+        bids=[["99", "2"]], asks=[["101", "3"]], sequence=100, **times()
+    )
+    assert result.accepted
+
+    stale = target.apply_bybit_delta(update_id=99, bids=[["99", "5"]], asks=[], **times())
+    assert stale.accepted is False
+    assert stale.state == "SYNCHRONIZED"
+    assert target.snapshot()["bids"][0][1] == Decimal("2")
+
+    accepted = target.apply_bybit_delta(update_id=101, bids=[["99", "4"]], asks=[], **times())
+    assert accepted.accepted
+    assert accepted.sequence == 101
+
+    gap = target.apply_bybit_delta(update_id=103, bids=[["99", "6"]], asks=[], **times())
+    assert gap.accepted is False
+    assert gap.state == "RESNAPSHOT_REQUIRED"
+    with pytest.raises(RuntimeError, match="not synchronized"):
+        target.snapshot()
+
+
+def test_bybit_update_id_one_requires_fresh_snapshot():
+    target = book()
+    install(target)
+    result = target.apply_bybit_delta(update_id=1, bids=[], asks=[], **times())
+    assert result.accepted is False
+    assert result.state == "RESNAPSHOT_REQUIRED"
+    assert "u=1" in result.reason

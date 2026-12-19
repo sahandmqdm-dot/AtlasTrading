@@ -56,13 +56,13 @@ def test_bybit_ws_orderbook_snapshot_and_delta_are_typed_separately():
     base = {
         "topic": "orderbook.50.BTCUSDT",
         "ts": int(_ms()),
+        "cts": int(_ms()),
         "data": {
             "s": "BTCUSDT",
             "b": [["100", "2"]],
             "a": [["101", "3"]],
             "u": 10,
             "seq": 50,
-            "cts": int(_ms()),
         },
     }
     snapshot = BybitLinearWebSocketProtocol.parse_orderbook({**base, "type": "snapshot"})
@@ -84,7 +84,8 @@ def test_bybit_ws_rejects_malformed_trade_and_orderbook_payloads():
                 "topic": "orderbook.50.BTCUSDT",
                 "type": "delta",
                 "ts": _ms(),
-                "data": {"s": "BTCUSDT", "b": [], "a": [], "u": "bad", "cts": int(_ms())},
+                "cts": int(_ms()),
+                "data": {"s": "BTCUSDT", "b": [], "a": [], "u": "bad"},
             }
         )
 
@@ -237,3 +238,77 @@ def test_collector_stops_promptly_while_socket_is_idle(tmp_path):
     assert result["state"] == "STOPPED"
     assert result["connections"] == 1
     assert result["messages"] == 0
+
+
+def test_bybit_orderbook_collector_reconstructs_and_journals_snapshot_delta(tmp_path):
+    from atlas.market_data.order_book_journal import OrderBookJournal
+    from atlas.research.public_websocket_collection import BybitOrderBookWebSocketCollector
+
+    now_ms = int(datetime.now(UTC).timestamp() * 1000)
+    snapshot = {
+        "topic": "orderbook.50.BTCUSDT",
+        "type": "snapshot",
+        "ts": now_ms,
+        "cts": now_ms,
+        "data": {
+            "s": "BTCUSDT",
+            "b": [["99", "2"]],
+            "a": [["101", "3"]],
+            "u": 100,
+            "seq": 1000,
+        },
+    }
+    delta = {
+        "topic": "orderbook.50.BTCUSDT",
+        "type": "delta",
+        "ts": now_ms,
+        "cts": now_ms,
+        "data": {
+            "s": "BTCUSDT",
+            "b": [["99", "4"]],
+            "a": [],
+            "u": 101,
+            "seq": 9000,
+        },
+    }
+    socket = _FakeSocket([json.dumps(snapshot), json.dumps(delta)])
+
+    journal = OrderBookJournal(tmp_path / "ws-book.sqlite")
+    collector = BybitOrderBookWebSocketCollector(
+        journal=journal,
+        connect=lambda *_args, **_kwargs: socket,
+        heartbeat_seconds=1,
+        receive_timeout_seconds=3,
+        reconnect_initial_seconds=0.001,
+        reconnect_max_seconds=0.001,
+    )
+    stop = asyncio.Event()
+
+    def stop_after_delta(state):
+        if state["state"] == "BOOK_UPDATED" and state.get("deltas") == 1:
+            stop.set()
+
+    result = asyncio.run(
+        collector.run(
+            "BTCUSDT",
+            stop_event=stop,
+            max_reconnects=0,
+            on_status=stop_after_delta,
+        )
+    )
+    assert result["state"] == "STOPPED"
+    assert result["snapshots"] == 1
+    assert result["deltas"] == 1
+    assert result["accepted_updates"] == 2
+    rows = journal.read()
+    assert [row["event_kind"] for row in rows] == [
+        "STREAM_RESET",
+        "SNAPSHOT",
+        "BYBIT_DELTA",
+        "STREAM_RESET",
+    ]
+    assert rows[2]["previous_sequence"] is None
+    assert rows[2]["sequence"] == 101
+    assert journal.sequence_state("bybit", "BTCUSDT").state == "WAITING_FOR_SNAPSHOT"
+    assert journal.sequence_state("bybit", "BTCUSDT").last_sequence is None
+    assert result["book_state"] == "WAITING_FOR_SNAPSHOT"

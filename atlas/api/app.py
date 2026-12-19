@@ -164,6 +164,7 @@ async def health(request: Request) -> JSONResponse:
                 "clock-health-summary.v1",
                 "clock-authority-status.v1",
                 "clock-authority-ingestion-gate.v1",
+                "order-book-pit-gate.v1",
                 "apex-snapshot-research.v1",
                 "futures-universe-catalog.v1",
                 "market-context.v1",
@@ -786,6 +787,67 @@ async def clock_authority_ingestion_gate(request: Request) -> JSONResponse:
     )
 
 
+async def order_book_pit_gate(request: Request) -> JSONResponse:
+    """Expose a read-only combined Clock Authority + reconstructed-book PIT gate."""
+    denied = _clock_authority_denied(request)
+    if denied:
+        return denied
+    source = request.query_params.get("source", "bybit").strip().lower()
+    instrument = request.query_params.get("symbol", "BTCUSDT").strip().upper()
+    if source != "bybit":
+        return JSONResponse(
+            {
+                "schema": "atlas.order-book.pit-gate.v1",
+                "state": "BLOCKED",
+                "pit_eligible": False,
+                "reasons": ["only Bybit linear order-book stream is implemented in this gate"],
+                "execution_authorized": False,
+                "order_submission_enabled": False,
+            },
+            status_code=422,
+        )
+    if not instrument.isalnum() or not 3 <= len(instrument) <= 32:
+        return JSONResponse(
+            {"error": "symbol must be an alphanumeric instrument identifier"},
+            status_code=422,
+        )
+    try:
+        max_age_seconds = float(request.query_params.get("max_age_seconds", "2"))
+    except (TypeError, ValueError, OverflowError):
+        return JSONResponse({"error": "max_age_seconds must be numeric"}, status_code=422)
+    if not math.isfinite(max_age_seconds) or not 0.1 <= max_age_seconds <= 10:
+        return JSONResponse(
+            {"error": "max_age_seconds must be between 0.1 and 10"},
+            status_code=422,
+        )
+    from atlas.market_data.order_book_gate import evaluate_order_book_pit_gate
+
+    clock_gate = _evaluate_clock_authority_ingestion_gate(request.app.state.data_dir)
+    journal_path = Path(
+        os.getenv(
+            "ATLAS_ORDER_BOOK_DB",
+            str(request.app.state.data_dir / "order_book.sqlite3"),
+        )
+    )
+    result = evaluate_order_book_pit_gate(
+        journal_path,
+        source=source,
+        instrument=instrument,
+        clock_authority_gate=clock_gate,
+        max_event_age_seconds=max_age_seconds,
+    )
+    payload = {
+        "schema": "atlas.order-book.pit-gate.v1",
+        **result.to_dict(),
+        "clock_authority_gate": clock_gate,
+        "data_scope": "ORDER_BOOK_ONLY",
+        "execution_authorized": False,
+        "order_submission_enabled": False,
+        "live_trading_enabled": False,
+    }
+    return JSONResponse(payload, status_code=200 if result.pit_eligible else 503)
+
+
 async def federation_health(request: Request) -> JSONResponse:
     denied = _deny(request)
     if denied:
@@ -1170,6 +1232,11 @@ def create_app(*, api_token: str | None = None, data_dir: str | Path | None = No
             Route(
                 "/api/v1/market-data/clock-authority/ingestion-gate",
                 clock_authority_ingestion_gate,
+                methods=["GET"],
+            ),
+            Route(
+                "/api/v1/market-data/order-book/pit-gate",
+                order_book_pit_gate,
                 methods=["GET"],
             ),
             Route("/api/v1/platform/health", federation_health, methods=["GET"]),

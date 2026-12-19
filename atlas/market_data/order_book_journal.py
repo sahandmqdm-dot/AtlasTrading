@@ -143,16 +143,18 @@ class OrderBookJournal:
         try:
             rows = db.execute(
                 """SELECT source,instrument,event_kind,sequence,previous_sequence,
-                          integrity_state
+                          integrity_state,sequence_accepted,sequence_state
                    FROM order_book_events
                    ORDER BY rowid ASC"""
             ).fetchall()
         finally:
             db.close()
-        for source, instrument, kind, sequence, previous, integrity in rows:
+        for source, instrument, kind, sequence, previous, integrity, accepted, stored_state in rows:
             key = (source.lower(), instrument.upper())
             tracker = self._trackers.setdefault(key, OrderBookSequenceRecovery())
-            if kind == "SNAPSHOT":
+            if kind == "STREAM_RESET":
+                tracker.reset()
+            elif kind == "SNAPSHOT":
                 if integrity == "PASS" and sequence is not None:
                     tracker.install_snapshot(int(sequence))
                 else:
@@ -164,6 +166,19 @@ class OrderBookJournal:
                         sequence=int(sequence),
                     )
                 except ValueError:
+                    tracker.state = "RESNAPSHOT_REQUIRED"
+            elif kind == "BYBIT_DELTA" and sequence is not None and accepted:
+                if tracker.state != "SYNCHRONIZED" or tracker.last_sequence is None:
+                    tracker.state = "RESNAPSHOT_REQUIRED"
+                elif int(sequence) != tracker.last_sequence + 1:
+                    tracker.state = "RESNAPSHOT_REQUIRED"
+                else:
+                    tracker.apply_update(
+                        previous_sequence=tracker.last_sequence,
+                        sequence=int(sequence),
+                    )
+            elif kind == "BYBIT_DELTA":
+                if stored_state == "RESNAPSHOT_REQUIRED":
                     tracker.state = "RESNAPSHOT_REQUIRED"
 
     def sequence_state(self, source: str, instrument: str) -> SequenceRecoveryResult:
@@ -366,6 +381,123 @@ class OrderBookJournal:
             previous_sequence=previous_sequence,
             recovery=recovery,
             integrity_state="NOT_RECONSTRUCTED",
+            integrity_errors=() if recovery.accepted else (recovery.reason,),
+            raw_payload=raw_payload,
+        )
+        return {
+            "inserted": inserted,
+            "sequence_state": recovery.state,
+            "accepted": recovery.accepted,
+            "last_sequence": recovery.last_sequence,
+            "reason": recovery.reason,
+        }
+
+    def invalidate_stream(
+        self,
+        *,
+        source: str,
+        instrument: str,
+        received_at: datetime,
+        reason: str,
+    ) -> dict[str, Any]:
+        """Persist a connection boundary and invalidate the prior in-memory book."""
+        key = (source.lower(), instrument.upper())
+        tracker = self._trackers.setdefault(key, OrderBookSequenceRecovery())
+        recovery = tracker.reset()
+        now = datetime.now(UTC)
+        inserted = self._append(
+            source=source,
+            instrument=instrument,
+            event_kind="STREAM_RESET",
+            observed_at=None,
+            received_at=received_at,
+            processed_at=now,
+            timestamp_precision=None,
+            sequence=None,
+            previous_sequence=None,
+            recovery=recovery,
+            integrity_state="BLOCKED",
+            integrity_errors=(reason,),
+            raw_payload={"event": "STREAM_RESET", "reason": reason},
+        )
+        return {"inserted": inserted, "sequence_state": recovery.state, "reason": reason}
+
+    def record_bybit_delta(
+        self,
+        *,
+        source: str,
+        instrument: str,
+        update_id: int,
+        observed_at: datetime,
+        received_at: datetime,
+        processed_at: datetime,
+        timestamp_precision: str,
+        raw_payload: dict[str, Any],
+        reconstruction_accepted: bool,
+        reconstruction_reason: str,
+    ) -> dict[str, Any]:
+        """Journal Bybit `u` semantics without inventing a provider `pu` pointer."""
+        update_id = _sequence(update_id, "Bybit update id")
+        key = (source.lower(), instrument.upper())
+        tracker = self._trackers.setdefault(key, OrderBookSequenceRecovery())
+        previous = tracker.last_sequence
+        if tracker.state != "SYNCHRONIZED" or previous is None:
+            tracker.state = "RESNAPSHOT_REQUIRED"
+            recovery = SequenceRecoveryResult(
+                tracker.state,
+                False,
+                previous,
+                "no synchronized snapshot anchor for Bybit update ID",
+            )
+        elif update_id == 1:
+            tracker.state = "RESNAPSHOT_REQUIRED"
+            recovery = SequenceRecoveryResult(
+                tracker.state,
+                False,
+                previous,
+                "Bybit update ID reset (u=1); fresh snapshot required",
+            )
+        elif update_id <= previous:
+            recovery = SequenceRecoveryResult(
+                tracker.state,
+                False,
+                previous,
+                "duplicate or stale Bybit update ignored",
+            )
+        elif update_id != previous + 1:
+            tracker.state = "RESNAPSHOT_REQUIRED"
+            tracker.gap_count += 1
+            recovery = SequenceRecoveryResult(
+                tracker.state,
+                False,
+                previous,
+                f"Bybit update-ID gap: received={update_id}, expected={previous + 1}",
+            )
+        elif not reconstruction_accepted:
+            tracker.state = "RESNAPSHOT_REQUIRED"
+            recovery = SequenceRecoveryResult(
+                tracker.state,
+                False,
+                previous,
+                f"reconstruction rejected update: {reconstruction_reason}",
+            )
+        else:
+            recovery = tracker.apply_update(
+                previous_sequence=previous,
+                sequence=update_id,
+            )
+        inserted = self._append(
+            source=source,
+            instrument=instrument,
+            event_kind="BYBIT_DELTA",
+            observed_at=observed_at,
+            received_at=received_at,
+            processed_at=processed_at,
+            timestamp_precision=timestamp_precision,
+            sequence=update_id,
+            previous_sequence=None,
+            recovery=recovery,
+            integrity_state="PASS" if recovery.accepted else "BLOCKED",
             integrity_errors=() if recovery.accepted else (recovery.reason,),
             raw_payload=raw_payload,
         )

@@ -158,7 +158,7 @@ class BybitLinearWebSocketProtocol:
         symbol = str(data.get("s", "")).upper()
         if not symbol:
             raise PublicWebSocketProtocolError("Bybit orderbook symbol is missing")
-        event_ms = _integer(data.get("cts"), "Bybit matching-engine cts")
+        event_ms = _integer(message.get("cts"), "Bybit matching-engine cts")
         update_id = _integer(data.get("u"), "Bybit orderbook update id", minimum=0)
         cross_sequence = data.get("seq")
         if cross_sequence is not None:

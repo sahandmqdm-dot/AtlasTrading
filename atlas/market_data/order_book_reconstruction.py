@@ -181,6 +181,59 @@ class OrderBookReconstructor:
             return self._result(False, str(exc))
         return self._result(True, "delta applied")
 
+    def apply_bybit_delta(
+        self,
+        *,
+        update_id: int,
+        bids: Iterable[object],
+        asks: Iterable[object],
+        observed_at: datetime,
+        received_at: datetime,
+        processed_at: datetime,
+        timestamp_precision: str,
+        source_clock: str,
+        as_of: datetime,
+        max_age_seconds: float,
+        max_future_skew_seconds: float = 5.0,
+    ) -> BookReconstructionResult:
+        """Apply Bybit V5 delta using documented consecutive u update IDs.
+
+        Bybit's seq is a cross-sequence, not a per-stream previous pointer;
+        it is intentionally not used for continuity validation here.
+        """
+        if isinstance(update_id, bool) or not isinstance(update_id, int) or update_id < 0:
+            self.sequence.state = "RESNAPSHOT_REQUIRED"
+            return self._result(False, "Bybit update ID must be a non-negative integer")
+        previous = self.sequence.last_sequence
+        if self.sequence.state != "SYNCHRONIZED" or previous is None:
+            return self._result(False, "no synchronized snapshot; fresh snapshot required")
+        if update_id == 1:
+            self.sequence.state = "RESNAPSHOT_REQUIRED"
+            return self._result(False, "Bybit update ID reset (u=1); fresh snapshot required")
+        if update_id <= previous:
+            return self._result(False, "duplicate or stale Bybit update ignored")
+        if update_id != previous + 1:
+            self.sequence.state = "RESNAPSHOT_REQUIRED"
+            self.sequence.gap_count += 1
+            return self._result(
+                False,
+                f"Bybit update-ID gap: received={update_id}, expected={previous + 1}",
+            )
+        return self.apply_delta(
+            previous_sequence=previous,
+            sequence=update_id,
+            bids=bids,
+            asks=asks,
+            observed_at=observed_at,
+            received_at=received_at,
+            processed_at=processed_at,
+            timestamp_precision=timestamp_precision,
+            source_clock=source_clock,
+            as_of=as_of,
+            max_age_seconds=max_age_seconds,
+            max_future_skew_seconds=max_future_skew_seconds,
+        )
+
     def snapshot(self) -> dict[str, tuple[tuple[Decimal, Decimal], ...]]:
         if self.sequence.state != "SYNCHRONIZED":
             raise RuntimeError("order book is not synchronized; snapshot cannot be consumed")

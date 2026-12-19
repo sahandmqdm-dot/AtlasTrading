@@ -247,3 +247,98 @@ def test_order_book_gap_state_survives_restart(tmp_path):
     state = restarted.sequence_state("okx", "BTC-USDT-SWAP")
     assert state.state == "RESNAPSHOT_REQUIRED"
     assert state.last_sequence == 800
+
+
+def test_bybit_update_id_journal_uses_consecutive_u_without_source_previous_pointer(tmp_path):
+    path = tmp_path / "bybit-book.sqlite3"
+    journal = OrderBookJournal(path)
+    now = datetime.now(UTC)
+    snapshot = journal.record_snapshot(
+        source="bybit",
+        instrument="BTCUSDT",
+        bids=[["99", "2"]],
+        asks=[["101", "3"]],
+        observed_at=now - timedelta(milliseconds=10),
+        received_at=now,
+        processed_at=now,
+        timestamp_precision="ms",
+        source_clock="BYBIT_ORDERBOOK_CTS",
+        sequence=100,
+        raw_payload={"type": "snapshot", "data": {"u": 100}},
+        as_of=now,
+        max_age_seconds=5,
+    )
+    assert snapshot["pit_eligible"] is True
+
+    def delta(update_id):
+        return journal.record_bybit_delta(
+            source="bybit",
+            instrument="BTCUSDT",
+            update_id=update_id,
+            observed_at=now,
+            received_at=now,
+            processed_at=now,
+            timestamp_precision="ms",
+            raw_payload={"type": "delta", "data": {"u": update_id, "seq": 9000 + update_id}},
+            reconstruction_accepted=True,
+            reconstruction_reason="delta applied",
+        )
+
+    accepted = delta(101)
+    assert accepted["accepted"] is True
+    assert journal.read()[-1]["previous_sequence"] is None
+
+    duplicate = delta(101)
+    assert duplicate["accepted"] is False
+    assert duplicate["sequence_state"] == "SYNCHRONIZED"
+    restarted = OrderBookJournal(path)
+    assert restarted.sequence_state("bybit", "BTCUSDT").state == "SYNCHRONIZED"
+    assert restarted.sequence_state("bybit", "BTCUSDT").last_sequence == 101
+
+    gap = restarted.record_bybit_delta(
+        source="bybit",
+        instrument="BTCUSDT",
+        update_id=103,
+        observed_at=now,
+        received_at=now,
+        processed_at=now,
+        timestamp_precision="ms",
+        raw_payload={"data": {"u": 103}},
+        reconstruction_accepted=False,
+        reconstruction_reason="update-ID gap",
+    )
+    assert gap["accepted"] is False
+    assert gap["sequence_state"] == "RESNAPSHOT_REQUIRED"
+    restored_gap = OrderBookJournal(path).sequence_state("bybit", "BTCUSDT")
+    assert restored_gap.state == "RESNAPSHOT_REQUIRED"
+    assert restored_gap.last_sequence == 101
+
+
+def test_bybit_stream_reset_invalidates_persisted_snapshot(tmp_path):
+    path = tmp_path / "bybit-reset.sqlite3"
+    journal = OrderBookJournal(path)
+    now = datetime.now(UTC)
+    journal.record_snapshot(
+        source="bybit",
+        instrument="BTCUSDT",
+        bids=[["99", "2"]],
+        asks=[["101", "3"]],
+        observed_at=now,
+        received_at=now,
+        processed_at=now,
+        timestamp_precision="ms",
+        source_clock="BYBIT_ORDERBOOK_CTS",
+        sequence=10,
+        raw_payload={"data": {"u": 10}},
+        as_of=now,
+        max_age_seconds=5,
+    )
+    journal.invalidate_stream(
+        source="bybit",
+        instrument="BTCUSDT",
+        received_at=now,
+        reason="test reconnect boundary",
+    )
+    restored = OrderBookJournal(path).sequence_state("bybit", "BTCUSDT")
+    assert restored.state == "WAITING_FOR_SNAPSHOT"
+    assert restored.last_sequence is None
