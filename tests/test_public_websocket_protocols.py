@@ -204,3 +204,36 @@ def test_bybit_trade_parser_ignores_orderbook_and_subscription_ack_messages():
         )
         == ()
     )
+
+
+def test_collector_stops_promptly_while_socket_is_idle(tmp_path):
+    class IdleSocket:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return False
+
+        async def send(self, _value):
+            return None
+
+        async def recv(self):
+            await asyncio.Future()
+
+    stop = asyncio.Event()
+    collector = PublicTradeWebSocketCollector(
+        protocol=BybitLinearWebSocketProtocol(),
+        journal=TradeJournal(tmp_path / "idle.sqlite"),
+        connect=lambda *_args, **_kwargs: IdleSocket(),
+        heartbeat_seconds=1,
+        receive_timeout_seconds=3,
+    )
+
+    async def exercise():
+        asyncio.get_running_loop().call_later(0.02, stop.set)
+        return await collector.run("BTCUSDT", stop_event=stop, max_reconnects=0)
+
+    result = asyncio.run(exercise())
+    assert result["state"] == "STOPPED"
+    assert result["connections"] == 1
+    assert result["messages"] == 0

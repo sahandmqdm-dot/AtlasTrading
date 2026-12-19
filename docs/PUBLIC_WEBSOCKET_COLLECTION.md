@@ -14,6 +14,7 @@ This increment adds strict, read-only public WebSocket parsing for:
 - Uses the `websockets` asyncio client with transport ping/pong plus exchange application heartbeats.
 - Reconnects after transport or protocol failures using bounded exponential backoff and jitter.
 - A receive-idle deadline marks the stream disconnected; it is not silently treated as a healthy connection.
+- A stop request cancels a pending receive and interrupts reconnect backoff promptly; pending tasks are awaited/cancelled cleanly.
 - Subscription acknowledgements and unrelated Bybit order-book messages are not misclassified as trade events.
 - Exchange trade IDs and exchange event timestamps are retained. Receipt time is never substituted for missing exchange time.
 - Each normalized trade keeps its raw row and SHA-256 hash in the append-only journal.

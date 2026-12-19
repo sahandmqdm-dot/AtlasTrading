@@ -63,6 +63,28 @@ class PublicTradeWebSocketCollector:
             return "ping"
         raise PublicWebSocketProtocolError("unsupported public WebSocket protocol")
 
+    @staticmethod
+    async def _receive_or_stop(websocket: Any, stop_event: asyncio.Event, timeout: float):
+        """Wait for a message, shutdown, or heartbeat deadline without leaking tasks."""
+        receive_task = asyncio.create_task(websocket.recv())
+        stop_task = asyncio.create_task(stop_event.wait())
+        done, _ = await asyncio.wait(
+            {receive_task, stop_task},
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if stop_task in done:
+            receive_task.cancel()
+            await asyncio.gather(receive_task, return_exceptions=True)
+            return None, True, False
+        stop_task.cancel()
+        await asyncio.gather(stop_task, return_exceptions=True)
+        if receive_task in done:
+            return receive_task.result(), False, True
+        receive_task.cancel()
+        await asyncio.gather(receive_task, return_exceptions=True)
+        return None, False, False
+
     async def run(
         self,
         symbol: str,
@@ -133,13 +155,16 @@ class PublicTradeWebSocketCollector:
                             self.heartbeat_seconds,
                             self.receive_timeout_seconds - idle_seconds,
                         )
-                        try:
-                            raw = await asyncio.wait_for(websocket.recv(), timeout=wait_seconds)
-                            last_received = time.monotonic()
-                        except TimeoutError:
+                        raw, stopping, received = await self._receive_or_stop(
+                            websocket, stop_event, wait_seconds
+                        )
+                        if stopping:
+                            break
+                        if not received:
                             await websocket.send(heartbeat)
                             await status("HEARTBEAT_SENT", symbol=normalized)
                             continue
+                        last_received = time.monotonic()
                         if raw == "pong" or raw == "ping":
                             if raw == "ping":
                                 await websocket.send("pong")
@@ -197,7 +222,13 @@ class PublicTradeWebSocketCollector:
                     break
                 reconnects += 1
                 jittered = self._random_uniform(0.8, 1.2)
-                await asyncio.sleep(min(self.reconnect_max_seconds, delay) * jittered)
+                try:
+                    await asyncio.wait_for(
+                        stop_event.wait(),
+                        timeout=min(self.reconnect_max_seconds, delay) * jittered,
+                    )
+                except TimeoutError:
+                    pass
                 delay = min(self.reconnect_max_seconds, delay * 2)
 
         final_state = (
