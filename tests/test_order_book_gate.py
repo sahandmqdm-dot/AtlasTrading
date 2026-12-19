@@ -244,3 +244,68 @@ def test_order_book_gate_detects_observed_time_tampering_against_raw_cts(tmp_pat
     )
     assert result.pit_eligible is False
     assert "stored event timestamp does not match raw exchange cts" in result.reasons
+
+
+def test_order_book_gate_replays_duplicate_delta_without_advancing_book(tmp_path):
+    path = tmp_path / "book.sqlite3"
+    journal = OrderBookJournal(path)
+    now = datetime.now(UTC)
+    _snapshot(journal, now)
+    journal.record_bybit_delta(
+        source="bybit",
+        instrument="BTCUSDT",
+        update_id=101,
+        observed_at=now,
+        received_at=now,
+        processed_at=now,
+        timestamp_precision="ms",
+        raw_payload={
+            "type": "delta",
+            "data": {"s": "BTCUSDT", "u": 101},
+            "cts": int(now.timestamp() * 1000),
+        },
+        reconstruction_accepted=True,
+        reconstruction_reason="duplicate replay",
+    )
+    result = evaluate_order_book_pit_gate(
+        path,
+        source="bybit",
+        instrument="BTCUSDT",
+        clock_authority_gate=_clock_pass(),
+        now=now,
+    )
+    assert result.pit_eligible is True
+    assert result.sequence_state == "SYNCHRONIZED"
+    assert result.last_sequence == 101
+
+
+def test_order_book_gate_replays_sequence_gap_as_blocked(tmp_path):
+    path = tmp_path / "book.sqlite3"
+    journal = OrderBookJournal(path)
+    now = datetime.now(UTC)
+    _snapshot(journal, now)
+    journal.record_bybit_delta(
+        source="bybit",
+        instrument="BTCUSDT",
+        update_id=103,
+        observed_at=now,
+        received_at=now,
+        processed_at=now,
+        timestamp_precision="ms",
+        raw_payload={
+            "type": "delta",
+            "data": {"s": "BTCUSDT", "u": 103},
+            "cts": int(now.timestamp() * 1000),
+        },
+        reconstruction_accepted=False,
+        reconstruction_reason="update-ID gap",
+    )
+    result = evaluate_order_book_pit_gate(
+        path,
+        source="bybit",
+        instrument="BTCUSDT",
+        clock_authority_gate=_clock_pass(),
+        now=now,
+    )
+    assert result.pit_eligible is False
+    assert result.sequence_state == "RESNAPSHOT_REQUIRED"
