@@ -81,6 +81,25 @@ def _valid_clock_gate() -> dict:
     }
 
 
+def _integration_ticker_payload(venue: str, symbol: str) -> dict:
+    # Synthetic test values only; never treat this multiplier as production metadata.
+    payload = {
+        "symbol": symbol,
+        "mark_price": "100",
+        "index_price": "99.9",
+        "funding_rate": "0.0001",
+        "open_interest": "25",
+        "next_funding_time_ms": None,
+    }
+    if venue in {"bitget", "okx"}:
+        payload["open_interest_unit"] = "BASE_ASSET"
+    elif venue in {"gate", "mexc"}:
+        payload["open_interest_unit"] = "CONTRACTS"
+        payload["contract_size_base"] = "0.01"
+    # KuCoin intentionally omits the unit: the consumer must fail closed.
+    return payload
+
+
 def _insert_ticker(path, venue: str, symbol: str, now: datetime) -> None:
     store = AtlasMarketDataDatabase(path)
     observed = now - timedelta(milliseconds=500)
@@ -98,15 +117,7 @@ def _insert_ticker(path, venue: str, symbol: str, now: datetime) -> None:
             "available_at": available.isoformat(),
             "observed_at": observed.isoformat(),
             "source": f"{venue}.integration-test",
-            "payload": {
-                "symbol": symbol,
-                "mark_price": "100",
-                "index_price": "99.9",
-                "funding_rate": "0.0001",
-                "open_interest": "25",
-                "open_interest_unit": "BASE_ASSET",
-                "next_funding_time_ms": None,
-            },
+            "payload": _integration_ticker_payload(venue, symbol),
             "schema_version": 1,
             "is_backfill": False,
             "raw_payload_hash": "b" * 64,
@@ -230,6 +241,7 @@ async def test_real_atlas_api_to_chartanalyzer_adapter_contract(
     sys.path.insert(0, backend)
     try:
         from app.market_data.atlas_futures import AtlasFuturesEventAdapter
+        from app.market_data.futures import FuturesMarketDataError
     except ModuleNotFoundError as exc:
         pytest.skip(f"ChartAnalyzer integration dependencies unavailable: {exc.name}")
 
@@ -254,13 +266,21 @@ async def test_real_atlas_api_to_chartanalyzer_adapter_contract(
         token="r" * 40,
     )
     try:
+        if venue == "kucoin":
+            with pytest.raises(FuturesMarketDataError, match="no supported unit"):
+                await adapter.fetch_overview("BTCUSDT")
+            return
         overview = await adapter.fetch_overview("BTCUSDT")
     finally:
         await client.aclose()
     assert overview.symbol == "BTCUSDT"
     assert overview.provider == f"atlas_market_data:{venue}"
-    assert overview.open_interest == 25
-    assert overview.open_interest_value == 2500
+    if venue in {"gate", "mexc"}:
+        assert overview.open_interest == 0.25
+        assert overview.open_interest_value == 25
+    else:
+        assert overview.open_interest == 25
+        assert overview.open_interest_value == 2500
 
 
 def _candle_event(event_id: str, *, close: str = "100") -> dict:
