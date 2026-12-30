@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """One-use, target-scoped VPS -> Windows transfer. No continuous worker loop."""
 from __future__ import annotations
-import argparse, hashlib, json, os, sqlite3, sys
-from datetime import datetime, timezone
+
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path("/home/atlasops/futures-collector/atlas_edge_platform")
 sys.path.insert(0, str(ROOT))
-from atlas_edge.transfer import TransferManager, TransferError
 from atlas_edge.domain import utc_now
+from atlas_edge.transfer import TransferError
 
 DB = ROOT / "state/edge_events.sqlite3"
 SPOOL = ROOT / "spool/pending"
@@ -266,7 +271,7 @@ def consume_approval():
     if not APPROVAL.exists():
         raise TransferError("no_one_use_approval")
     record = json.loads(APPROVAL.read_text(encoding="utf-8"))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expiry = datetime.fromisoformat(record["expires_at"].replace("Z", "+00:00"))
     if (record.get("approved") is not True or record.get("scope") != "vps_to_windows"
         or record.get("approved_date_utc") != now.date().isoformat()
@@ -287,95 +292,9 @@ def consume_approval():
     return event
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
-    SPOOL.mkdir(parents=True, exist_ok=True)
-    audit, duplicate_ids, snapshot_ids = load_verified_duplicate_audit()
-    if args.dry_run:
-        conn = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=30)
-        conn.row_factory = sqlite3.Row
-        try:
-            selected = select_rows(conn, audit["snapshot_cutoff_utc"])
-            rows, excluded_ids = exclude_verified_existing_duplicates(selected, audit, duplicate_ids, snapshot_ids)
-            summary = {}
-            for r in rows:
-                key = (r["venue"], r["market_type"], r["kind"])
-                summary["/".join(key)] = summary.get("/".join(key), 0) + 1
-            if not rows:
-                log("dry_run_selection", count=0, selected_before_exclusion=len(selected),
-                    excluded_existing_duplicate_count=len(excluded_ids),
-                    excluded_existing_duplicate_event_ids=excluded_ids,
-                    snapshot_cutoff_utc=audit["snapshot_cutoff_utc"], summary={}, symbols=[],
-                    oldest_received_at=None, latest_received_at=None,
-                    status="SNAPSHOT_TARGET_SCOPE_EXHAUSTED")
-            else:
-                log("dry_run_selection", count=len(rows), selected_before_exclusion=len(selected),
-                    excluded_existing_duplicate_count=len(excluded_ids),
-                    excluded_existing_duplicate_event_ids=excluded_ids,
-                    snapshot_cutoff_utc=audit["snapshot_cutoff_utc"], summary=summary,
-                    symbols=sorted({r["symbol"] for r in rows}),
-                    oldest_received_at=min(r["received_at"] for r in rows),
-                    latest_received_at=max(r["received_at"] for r in rows))
-        finally:
-            conn.close()
-        return 0
-
-    # Cron may call this every five minutes; absence of a token is a normal no-op.
-    if not APPROVAL.exists():
-        log("transfer_blocked", reason="no_one_use_approval")
-        return 0
-    # Consume the approval before any network transfer. One invocation can upload one batch only.
-    consumed = consume_approval()
-    log("approval_consumed", consumed_at_utc=consumed["consumed_at_utc"])
-    pending = list(SPOOL.glob("*.manifest.json"))
-    if len(pending) > 1:
-        raise TransferError("multiple_pending_batches_fail_closed")
-    manager = TransferManager(DB, SPOOL)
-    if pending:
-        meta = json.loads(pending[0].read_text(encoding="utf-8"))
-        if meta.get("selection_scope") != "atlas_target_scope_v1":
-            raise TransferError("pending_batch_scope_not_approved")
-        batch_id = meta["batch_id"]
-        log("resuming_scoped_pending_batch", batch_id=batch_id, event_count=meta.get("event_count"))
-    else:
-        conn = sqlite3.connect(DB, timeout=30)
-        conn.row_factory = sqlite3.Row
-        try:
-            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok":
-                raise TransferError("source_integrity_failed")
-            columns = [r[1] for r in conn.execute("PRAGMA table_info(market_events)")]
-            create_sql = conn.execute(
-                "SELECT sql FROM sqlite_master WHERE type='table' AND name='market_events'"
-            ).fetchone()[0]
-            selected = select_rows(conn, audit["snapshot_cutoff_utc"])
-            rows, excluded_ids = exclude_verified_existing_duplicates(selected, audit, duplicate_ids, snapshot_ids)
-            if not rows:
-                log("snapshot_target_scope_exhausted", selected_before_exclusion=len(selected),
-                    excluded_existing_duplicate_count=len(excluded_ids),
-                    snapshot_cutoff_utc=audit["snapshot_cutoff_utc"])
-                return 0
-        finally:
-            conn.close()
-        batch_id = "atlas-target-" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        meta = create_filtered_batch(manager, batch_id, rows, columns, create_sql,
-                                     audit["snapshot_cutoff_utc"], excluded_ids)
-        log("filtered_batch_created", batch_id=batch_id, event_count=meta["event_count"],
-            byte_count=meta["byte_count"], symbols=meta["symbols"],
-            snapshot_cutoff_utc=meta["snapshot_cutoff_utc"],
-            excluded_existing_duplicate_count=meta["excluded_existing_duplicate_count"])
-    result = manager.upload_batch(batch_id, RECEIVER)
-    ack_path = SPOOL / "completed" / (batch_id + ".ack.json")
-    ack = json.loads(ack_path.read_text(encoding="utf-8"))
-    if (ack.get("status") != "IMPORTED" or ack.get("imported_event_count") != meta["event_count"]
-        or ack.get("readback_hash") != meta["expected_readback_hash"]):
-        raise TransferError("post_upload_ack_verification_failed")
-    log("one_batch_transfer_complete", batch_id=batch_id, status=result["status"],
-        imported_event_count=ack["imported_event_count"],
-        excluded_existing_duplicate_count=meta.get("excluded_existing_duplicate_count", 0),
-        snapshot_cutoff_utc=meta.get("snapshot_cutoff_utc"),
-        readback_hash_match=True, acknowledged_at=ack.get("acknowledged_at"))
-    return 0
+    raise TransferError(
+        "legacy_transfer_once_disabled_use_source_retained_incremental_exporter"
+    )
 
 if __name__ == "__main__":
     try:

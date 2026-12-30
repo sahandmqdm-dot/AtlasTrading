@@ -112,7 +112,7 @@ class PlatformTests(unittest.TestCase):
             m.acknowledge_and_purge("batch-test-a", ack)
             self.assertTrue(src.exists())
             with closing(sqlite3.connect(src)) as c:
-                self.assertEqual(c.execute("select count(*) from market_events").fetchone()[0], 0)
+                self.assertEqual(c.execute("select count(*) from market_events").fetchone()[0], 1)
 
     def test_nobitex_book_rejects_crossed_market(self):
         adapter = NobitexPublicAdapter()
