@@ -1,18 +1,60 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
-import httpx
 import pytest
-from starlette.testclient import TestClient
 
 from atlas.api import app as atlas_api
 from atlas.api.app import create_app
 from atlas.market_data.database import AtlasMarketDataDatabase
+
+
+def _request(app, path: str, headers: dict[str, str] | None = None):
+    async def run():
+        sent = []
+        parsed = urlsplit(path)
+        raw_headers = [
+            (key.lower().encode(), value.encode()) for key, value in (headers or {}).items()
+        ]
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": parsed.path,
+            "raw_path": parsed.path.encode(),
+            "query_string": parsed.query.encode(),
+            "headers": raw_headers,
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8766),
+        }
+        body_sent = False
+
+        async def receive():
+            nonlocal body_sent
+            if body_sent:
+                return {"type": "http.request", "body": b"", "more_body": False}
+            body_sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        await app(scope, receive, send)
+        status = next(item["status"] for item in sent if item["type"] == "http.response.start")
+        body = b"".join(
+            item.get("body", b"") for item in sent if item["type"] == "http.response.body"
+        )
+        return status, json.loads(body or b"{}")
+
+    return asyncio.run(run())
 
 
 def _valid_clock_gate() -> dict:
@@ -74,9 +116,10 @@ def _insert_ticker(path, venue: str, symbol: str, now: datetime) -> None:
 def test_market_events_endpoint_requires_dedicated_readonly_bearer(tmp_path, monkeypatch):
     monkeypatch.setenv("ATLAS_READONLY_TOKEN", "r" * 40)
     app = create_app(api_token="a" * 40, data_dir=tmp_path)
-    client = TestClient(app)
-    response = client.get("/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL")
-    assert response.status_code == 401
+    status, _payload = _request(
+        app, "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL"
+    )
+    assert status == 401
 
 
 @pytest.mark.parametrize(
@@ -99,13 +142,12 @@ def test_market_events_endpoint_maps_only_approved_venues(
     now = datetime.now(UTC)
     _insert_ticker(tmp_path / "atlas_market_data.sqlite3", venue, provider_symbol, now)
     app = create_app(api_token="a" * 40, data_dir=tmp_path)
-    client = TestClient(app)
-    response = client.get(
+    status, payload = _request(
+        app,
         "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&kind=TICKER",
         headers={"Authorization": "Bearer " + "r" * 40},
     )
-    assert response.status_code == 200
-    payload = response.json()
+    assert status == 200
     assert payload["schema"] == "atlas.market-events.read.v1"
     assert payload["venues"] == [venue]
     assert payload["events"][0]["symbol"] == provider_symbol
@@ -116,20 +158,21 @@ def test_market_events_endpoint_maps_only_approved_venues(
 
 def test_market_events_endpoint_excludes_bybit_and_binance(tmp_path):
     app = create_app(data_dir=tmp_path)
-    client = TestClient(app)
     for venue in ("bybit", "binance"):
-        response = client.get(
-            f"/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&venue={venue}"
+        status, _payload = _request(
+            app,
+            f"/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&venue={venue}",
         )
-        assert response.status_code == 422
+        assert status == 422
 
 
 def test_market_events_endpoint_is_read_only_when_store_is_missing(tmp_path):
     app = create_app(data_dir=tmp_path)
-    client = TestClient(app)
-    response = client.get("/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL")
-    assert response.status_code == 503
-    assert response.json()["status"] == "NOT_INITIALIZED"
+    status, payload = _request(
+        app, "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL"
+    )
+    assert status == 503
+    assert payload["status"] == "NOT_INITIALIZED"
     assert not (tmp_path / "atlas_market_data.sqlite3").exists()
 
 
@@ -167,6 +210,7 @@ async def test_real_atlas_api_to_chartanalyzer_adapter_contract(
         tmp_path / "atlas_market_data.sqlite3", venue, provider_symbol, datetime.now(UTC)
     )
     api = create_app(api_token="a" * 40, data_dir=tmp_path)
+    httpx = pytest.importorskip("httpx")
     client = httpx.AsyncClient(
         transport=httpx.ASGITransport(app=api),
         base_url="http://127.0.0.1",
@@ -232,12 +276,11 @@ def test_market_events_endpoint_reads_partitions_readonly_and_deduplicates(tmp_p
         ),
         encoding="utf-8",
     )
-    client = TestClient(create_app(data_dir=tmp_path))
-    response = client.get(
-        "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&kind=CANDLE"
+    status, payload = _request(
+        create_app(data_dir=tmp_path),
+        "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&kind=CANDLE",
     )
-    assert response.status_code == 200
-    payload = response.json()
+    assert status == 200
     assert payload["data_store_mode"] == "PARTITIONED_READ_ONLY"
     assert payload["partition_count"] == 2
     assert payload["total_matching"] == 2
@@ -268,11 +311,11 @@ def test_market_events_endpoint_fails_closed_on_partition_event_conflict(tmp_pat
         ),
         encoding="utf-8",
     )
-    client = TestClient(create_app(data_dir=tmp_path))
-    response = client.get(
-        "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&kind=CANDLE"
+    status, payload = _request(
+        create_app(data_dir=tmp_path),
+        "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&kind=CANDLE",
     )
-    assert response.status_code == 503
-    assert response.json()["status"] == "UNAVAILABLE"
-    assert response.json()["risk_authorized"] is False
-    assert response.json()["execution_authorized"] is False
+    assert status == 503
+    assert payload["status"] == "UNAVAILABLE"
+    assert payload["risk_authorized"] is False
+    assert payload["execution_authorized"] is False
