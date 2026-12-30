@@ -82,8 +82,10 @@ class OKXSnapshotAssembler:
     ) -> tuple[dict[str, Any], datetime]:
         """Return a decoded provider payload with its local first-available clock."""
         payload = self.provider._get_json(path, params)
-        # Captured immediately after the response is decoded and provider-validated.
-        return payload, datetime.now(UTC)
+        received_at = getattr(payload, "received_at", None)
+        if not isinstance(received_at, datetime):
+            received_at = datetime.now(UTC)
+        return payload, received_at
 
     def fetch_bulk_context(self) -> dict[str, Any]:
         """Fetch current mark, index and OI rows for the full linear-swap universe."""

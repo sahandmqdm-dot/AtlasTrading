@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from atlas.market_data.database import AtlasMarketDataDatabase, DEFAULT_MARKET_DATA_DB
 from atlas.market_data.okx import OKXMarketDataProvider
 from atlas.market_data.temporal_integrity import audit_ohlcv_batch
 from atlas.research.ohlcv_store import OHLCVDatasetStore
@@ -31,13 +32,16 @@ class OHLCVCollectionService:
 
     def __init__(
         self,
-        dataset_db: str | Path = "runtime/collector_ohlcv.sqlite3",
+        dataset_db: str | Path | None = None,
         state_db: str | Path = "runtime/collector_state.sqlite3",
         *,
         provider: Any | None = None,
         clock: Any = time.time,
     ) -> None:
-        self.dataset = OHLCVDatasetStore(dataset_db)
+        canonical_db = Path(dataset_db) if dataset_db is not None else DEFAULT_MARKET_DATA_DB
+        if canonical_db.resolve() == DEFAULT_MARKET_DATA_DB.resolve():
+            AtlasMarketDataDatabase(canonical_db)
+        self.dataset = OHLCVDatasetStore(canonical_db)
         self.state_db = str(state_db)
         Path(self.state_db).parent.mkdir(parents=True, exist_ok=True)
         self.provider = provider or OKXMarketDataProvider(timeout_seconds=8)

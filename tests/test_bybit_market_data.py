@@ -13,6 +13,36 @@ def _response(payload: dict) -> MagicMock:
     return response
 
 
+def test_bybit_receipt_clock_is_captured_after_body_read_before_json_decode(monkeypatch):
+    expected = datetime(2026, 12, 19, tzinfo=UTC)
+    state = {"body_read": False, "clock_captured": False}
+    response = MagicMock()
+
+    def read_body():
+        state["body_read"] = True
+        return b'{"retCode":0}'
+
+    response.__enter__.return_value.read.side_effect = read_body
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            assert state["body_read"] is True
+            state["clock_captured"] = True
+            return expected
+
+    def decode(_raw):
+        assert state["clock_captured"] is True
+        return {"retCode": 0}
+
+    monkeypatch.setattr("atlas.market_data.bybit.urlopen", lambda *args, **kwargs: response)
+    monkeypatch.setattr("atlas.market_data.bybit.datetime", Clock)
+    monkeypatch.setattr("atlas.market_data.bybit.json.loads", decode)
+
+    payload = BybitMarketDataProvider()._get_json("/v5/market/time", {})
+    assert payload.received_at == expected
+
+
 def test_spot_kline_is_normalized_and_sorted():
     payload = {
         "retCode": 0,
@@ -152,10 +182,16 @@ def test_bybit_mark_price_exposes_response_provenance():
     payload = {
         "retCode": 0,
         "time": 1735689600000,
-        "result": {"list": [{
-            "symbol": "BTCUSDT", "markPrice": "100.5",
-            "lastPrice": "101", "indexPrice": "100.2",
-        }]},
+        "result": {
+            "list": [
+                {
+                    "symbol": "BTCUSDT",
+                    "markPrice": "100.5",
+                    "lastPrice": "101",
+                    "indexPrice": "100.2",
+                }
+            ]
+        },
     }
     with patch.object(provider, "_get_json", return_value=payload):
         result = provider.fetch_mark_price("BTCUSDT")
@@ -171,11 +207,18 @@ def test_bybit_mark_price_exposes_response_provenance():
 def test_bybit_mark_price_rejects_mismatched_symbol():
     provider = BybitMarketDataProvider("linear")
     payload = {
-        "retCode": 0, "time": 1735689600000,
-        "result": {"list": [{
-            "symbol": "ETHUSDT", "markPrice": "100.5",
-            "lastPrice": "101", "indexPrice": "100.2",
-        }]},
+        "retCode": 0,
+        "time": 1735689600000,
+        "result": {
+            "list": [
+                {
+                    "symbol": "ETHUSDT",
+                    "markPrice": "100.5",
+                    "lastPrice": "101",
+                    "indexPrice": "100.2",
+                }
+            ]
+        },
     }
     with patch.object(provider, "_get_json", return_value=payload):
         with pytest.raises(BybitMarketDataError, match="exactly one instrument"):
@@ -236,10 +279,12 @@ def test_funding_observations_separate_settlement_and_response_timestamps():
     payload = {
         "retCode": 0,
         "time": 1735689605000,
-        "result": {"list": [
-            {"fundingRate": "0.0001", "fundingRateTimestamp": "1735689600000"},
-            {"fundingRate": "-0.0002", "fundingRateTimestamp": "1735718400000"},
-        ]},
+        "result": {
+            "list": [
+                {"fundingRate": "0.0001", "fundingRateTimestamp": "1735689600000"},
+                {"fundingRate": "-0.0002", "fundingRateTimestamp": "1735718400000"},
+            ]
+        },
     }
     with patch.object(provider, "_get_json", return_value=payload):
         observations = provider.fetch_funding_observations("BTCUSDT", limit=2)
@@ -258,9 +303,7 @@ def test_funding_observation_hash_is_stable_for_identical_payloads():
     provider = BybitMarketDataProvider("linear")
     payload = {
         "retCode": 0,
-        "result": {"list": [
-            {"fundingRate": "0.0001", "fundingRateTimestamp": "1735689600000"}
-        ]},
+        "result": {"list": [{"fundingRate": "0.0001", "fundingRateTimestamp": "1735689600000"}]},
     }
     with patch.object(provider, "_get_json", return_value=payload):
         first = provider.fetch_funding_observations("BTCUSDT")
@@ -356,11 +399,18 @@ def test_risk_tier_snapshot_keeps_exchange_observation_time_missing():
     provider = BybitMarketDataProvider("linear")
     payload = {
         "retCode": 0,
-        "result": {"list": [{
-            "symbol": "BTCUSDT", "id": 1, "riskLimitValue": "100000",
-            "maintenanceMargin": "0.005", "mmDeduction": "0",
-            "maxLeverage": "100",
-        }]},
+        "result": {
+            "list": [
+                {
+                    "symbol": "BTCUSDT",
+                    "id": 1,
+                    "riskLimitValue": "100000",
+                    "maintenanceMargin": "0.005",
+                    "mmDeduction": "0",
+                    "maxLeverage": "100",
+                }
+            ]
+        },
     }
     with patch.object(provider, "_get_json", return_value=payload):
         snapshot = provider.fetch_risk_tier_snapshot("BTCUSDT")
@@ -448,11 +498,17 @@ def test_bybit_current_linear_derivatives_metrics_are_normalized_and_timestamped
 def test_bybit_current_derivatives_metrics_exposes_response_provenance():
     provider = BybitMarketDataProvider("linear")
     payload = {
-        "retCode": 0, "time": 1735689600000,
-        "result": {"list": [{
-            "symbol": "BTCUSDT", "fundingRate": "0.0001",
-            "openInterest": "1234",
-        }]},
+        "retCode": 0,
+        "time": 1735689600000,
+        "result": {
+            "list": [
+                {
+                    "symbol": "BTCUSDT",
+                    "fundingRate": "0.0001",
+                    "openInterest": "1234",
+                }
+            ]
+        },
     }
     with patch.object(provider, "_get_json", return_value=payload):
         result = provider.fetch_current_derivatives_metrics("BTCUSDT")
@@ -524,14 +580,31 @@ def test_bybit_ohlcv_raw_hash_is_stable_for_identical_provider_payload():
 
 def test_ohlcv_pagination_passes_start_and_end_milliseconds():
     from unittest.mock import patch
+
     provider = BybitMarketDataProvider("linear")
-    payload = {"retCode": 0, "result": {"list": [["1735689600000", "100", "102", "99", "101", "5", "500"]]}}
+    payload = {
+        "retCode": 0,
+        "result": {"list": [["1735689600000", "100", "102", "99", "101", "5", "500"]]},
+    }
     with patch.object(provider, "_get_json", return_value=payload) as mocked:
-        provider.fetch_ohlcv("BTCUSDT", "1m", 10, start_time_ms=1735689000000, end_time_ms=1735690200000)
-    mocked.assert_called_once_with("/v5/market/kline", {
-        "category": "linear", "symbol": "BTCUSDT", "interval": "1",
-        "limit": "10", "start": "1735689000000", "end": "1735690200000",
-    })
+        provider.fetch_ohlcv(
+            "BTCUSDT",
+            "1m",
+            10,
+            start_time_ms=1735689000000,
+            end_time_ms=1735690200000,
+        )
+    mocked.assert_called_once_with(
+        "/v5/market/kline",
+        {
+            "category": "linear",
+            "symbol": "BTCUSDT",
+            "interval": "1",
+            "limit": "10",
+            "start": "1735689000000",
+            "end": "1735690200000",
+        },
+    )
 
 
 def test_ohlcv_pagination_rejects_invalid_time_bounds():

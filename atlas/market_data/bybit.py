@@ -40,6 +40,20 @@ class BybitMarketDataError(RuntimeError):
     """Raised when Bybit returns invalid or unavailable public market data."""
 
 
+class _ReceivedPayload(dict):
+    __slots__ = ("received_at", "raw_body")
+
+    def __init__(self, payload, received_at, raw_body):
+        super().__init__(payload)
+        self.received_at = received_at
+        self.raw_body = raw_body
+
+
+def _response_received_at(payload: dict) -> datetime:
+    value = getattr(payload, "received_at", None)
+    return value if isinstance(value, datetime) else datetime.now(UTC)
+
+
 class BybitMarketDataProvider(MarketDataProvider):
     """Bybit V5 public kline adapter for spot or linear perpetual markets.
 
@@ -76,7 +90,9 @@ class BybitMarketDataProvider(MarketDataProvider):
         )
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+                raw_body = response.read()
+                received_at = datetime.now(UTC)
+                payload = json.loads(raw_body.decode("utf-8"))
         except (
             HTTPError,
             URLError,
@@ -94,14 +110,14 @@ class BybitMarketDataProvider(MarketDataProvider):
                 else "invalid response"
             )
             raise BybitMarketDataError(f"Bybit API error {code}: {message}")
-        return payload
+        return _ReceivedPayload(payload, received_at, raw_body)
 
     @staticmethod
     def _response_provenance(
         payload: dict, *, endpoint: str, symbol: str
     ) -> dict[str, str | None]:
         """Capture response-level lineage without inventing exchange timestamps."""
-        received_at = datetime.now(UTC)
+        received_at = _response_received_at(payload)
         raw_payload_hash = hashlib.sha256(
             json.dumps(
                 payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -289,7 +305,7 @@ class BybitMarketDataProvider(MarketDataProvider):
             endpoint,
             {"category": "linear", "symbol": normalized, "limit": str(limit)},
         )
-        received_at = datetime.now(UTC)
+        received_at = _response_received_at(payload)
         response_provenance = self._response_provenance(
             payload, endpoint=endpoint, symbol=normalized
         )
@@ -430,11 +446,11 @@ class BybitMarketDataProvider(MarketDataProvider):
         selected_limit = maximum if limit is None else limit
         if isinstance(selected_limit, bool) or not isinstance(selected_limit, int) or not 1 <= selected_limit <= maximum:
             raise ValueError(f"limit must be between 1 and {maximum}")
-        received_at = datetime.now(UTC)
         payload = self._get_json(
             "/v5/market/recent-trade",
             {"category": self.market_type, "symbol": normalized, "limit": str(selected_limit)},
         )
+        received_at = _response_received_at(payload)
         rows = payload.get("result", {}).get("list")
         if not isinstance(rows, list) or not rows:
             raise BybitMarketDataError("Bybit recent trades response is empty or malformed")
@@ -484,13 +500,15 @@ class BybitMarketDataProvider(MarketDataProvider):
             params["start"] = str(start_time_ms)
         if end_time_ms is not None:
             params["end"] = str(end_time_ms)
-        payload = self._get_json("/v5/market/kline", params)
-        received_at = datetime.now(UTC)
-        raw_payload_hash = hashlib.sha256(
-            json.dumps(
-                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-            ).encode("utf-8")
-        ).hexdigest()
+        endpoint = "/v5/market/kline"
+        payload = self._get_json(endpoint, params)
+        received_at = _response_received_at(payload)
+        raw_body = getattr(payload, "raw_body", None)
+        raw_payload_hash = (
+            hashlib.sha256(raw_body).hexdigest()
+            if isinstance(raw_body, bytes)
+            else hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+        )
         rows = payload.get("result", {}).get("list")
         if not isinstance(rows, list):
             raise BybitMarketDataError("Bybit kline response is missing result.list")
@@ -528,6 +546,8 @@ class BybitMarketDataProvider(MarketDataProvider):
                         processed_at=datetime.now(UTC),
                         timestamp_precision="ms",
                         raw_payload_hash=raw_payload_hash,
+                        raw_payload=raw_body if isinstance(raw_body, bytes) else None,
+                        source_endpoint=endpoint,
                         timestamp_semantics="CANDLE_OPEN_TIME",
                         source_clock="BYBIT_KLINE_OPEN_TIME",
                     )

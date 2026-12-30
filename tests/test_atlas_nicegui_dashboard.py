@@ -1,4 +1,5 @@
-﻿import sqlite3
+import sqlite3
+from datetime import UTC
 
 import atlas_nicegui_dashboard as dashboard
 
@@ -89,7 +90,9 @@ def test_database_connection_is_read_only(tmp_path):
 
 def test_collector_status_reads_powershell_utf8_bom(tmp_path, monkeypatch):
     status = tmp_path / "watchdog.json"
-    status.write_text('{"state":"RUNNING_UNVERIFIED","worker_count":1,"worker_pids":[8472]}', encoding="utf-8-sig")
+    status.write_text(
+        '{"state":"RUNNING_UNVERIFIED","worker_count":1,"worker_pids":[8472]}', encoding="utf-8-sig"
+    )
     monkeypatch.setattr(dashboard, "COLLECTOR_STATUS", status)
     result = dashboard._collector_status()
     assert result["state"] == "RUNNING_UNVERIFIED"
@@ -114,8 +117,14 @@ def test_quality_summary_uses_bounded_recent_samples(tmp_path, monkeypatch):
     for i in range(1, 6):
         con.execute(
             "INSERT INTO quality_reports VALUES (?, ?, ?, ?, ?, ?)",
-            (i, "BTCIRT" if i % 2 else "ETHIRT", i * 1000, 0 if i >= 4 else 1,
-             '{"issues":["ORDERBOOK_STALE"]}' if i >= 4 else '{"issues":[]}', 0),
+            (
+                i,
+                "BTCIRT" if i % 2 else "ETHIRT",
+                i * 1000,
+                0 if i >= 4 else 1,
+                '{"issues":["ORDERBOOK_STALE"]}' if i >= 4 else '{"issues":[]}',
+                0,
+            ),
         )
     for i in range(1, 5):
         con.execute(
@@ -145,11 +154,18 @@ def test_quality_summary_uses_bounded_recent_samples(tmp_path, monkeypatch):
 
 def _write_decision_fixture(path, *, roster_size=15):
     import json
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     agents = [
-        {"agent": name, "side": "LONG" if i < 2 else "HOLD", "score": 0.7 if i < 2 else 0.0,
-         "eligible": i < 2, "veto": False, "reasons": ["fixture evidence"], "execution_ms": 1.2}
+        {
+            "agent": name,
+            "side": "LONG" if i < 2 else "HOLD",
+            "score": 0.7 if i < 2 else 0.0,
+            "eligible": i < 2,
+            "veto": False,
+            "reasons": ["fixture evidence"],
+            "execution_ms": 1.2,
+        }
         for i, name in enumerate(dashboard.EXPECTED_AGENTS[:roster_size])
     ]
     con = sqlite3.connect(path)
@@ -159,12 +175,26 @@ def _write_decision_fixture(path, *, roster_size=15):
             context_json TEXT, specialists_json TEXT, decision_json TEXT, recorded_at TEXT
         )"""
     )
-    stamp = datetime.now(timezone.utc).isoformat()
+    stamp = datetime.now(UTC).isoformat()
     con.execute(
         "INSERT INTO adjudicator_history VALUES (1,?,?,?,?,?,?,?,?)",
-        ("BTCIRT", "1m", stamp, 100.0,
-         json.dumps({"rsi": 55.0, "audit_run_id": "run-fixture", "audit_input_sha256": "a" * 64, "audit_output_sha256": "b" * 64}),
-         json.dumps(agents), json.dumps({"side": "LONG", "status": "RESEARCH_ONLY", "confidence": 0.7}), stamp),
+        (
+            "BTCIRT",
+            "1m",
+            stamp,
+            100.0,
+            json.dumps(
+                {
+                    "rsi": 55.0,
+                    "audit_run_id": "run-fixture",
+                    "audit_input_sha256": "a" * 64,
+                    "audit_output_sha256": "b" * 64,
+                }
+            ),
+            json.dumps(agents),
+            json.dumps({"side": "LONG", "status": "RESEARCH_ONLY", "confidence": 0.7}),
+            stamp,
+        ),
     )
     con.commit()
     con.close()
@@ -263,32 +293,61 @@ def test_signal_journal_targets_are_read_as_persisted_records(tmp_path, monkeypa
 def test_unified_view_loads_hash_verified_directional_and_scenario_outputs(tmp_path, monkeypatch):
     import hashlib
     import json
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     decision_db = tmp_path / "decisions-with-engine-output.sqlite3"
     signal_db = tmp_path / "empty-signals.sqlite3"
     _write_decision_fixture(decision_db)
     directional = {
-        "symbol": "BTCIRT", "timeframe": "1m", "timestamp": datetime.now(timezone.utc).isoformat(),
-        "direction": "LONG", "confidence": 0.72, "entry_price": 100.0,
-        "stop_loss": 98.0, "take_profit": 104.0, "reasons": ["test"], "valid": True,
+        "symbol": "BTCIRT",
+        "timeframe": "1m",
+        "timestamp": datetime.now(UTC).isoformat(),
+        "direction": "LONG",
+        "confidence": 0.72,
+        "entry_price": 100.0,
+        "stop_loss": 98.0,
+        "take_profit": 104.0,
+        "reasons": ["test"],
+        "valid": True,
     }
     scenarios = {
-        "long": {"side": "LONG", "entry": 100.0, "stop_loss": 98.0, "take_profit_1": 102.0,
-                 "take_profit_2": 104.0, "reward_risk": 2.0, "status": "SCENARIO_ONLY"},
-        "short": {"side": "SHORT", "entry": 100.0, "stop_loss": 102.0, "take_profit_1": 98.0,
-                  "take_profit_2": 96.0, "reward_risk": 2.0, "status": "SCENARIO_ONLY"},
-        "candidate": None, "setup_status": "NO_SETUP", "kind": "NON_AUTHORIZING_SCENARIO_PLANS",
+        "long": {
+            "side": "LONG",
+            "entry": 100.0,
+            "stop_loss": 98.0,
+            "take_profit_1": 102.0,
+            "take_profit_2": 104.0,
+            "reward_risk": 2.0,
+            "status": "SCENARIO_ONLY",
+        },
+        "short": {
+            "side": "SHORT",
+            "entry": 100.0,
+            "stop_loss": 102.0,
+            "take_profit_1": 98.0,
+            "take_profit_2": 96.0,
+            "reward_risk": 2.0,
+            "status": "SCENARIO_ONLY",
+        },
+        "candidate": None,
+        "setup_status": "NO_SETUP",
+        "kind": "NON_AUTHORIZING_SCENARIO_PLANS",
     }
     directional_json = json.dumps(directional, sort_keys=True, separators=(",", ":"))
     scenarios_json = json.dumps(scenarios, sort_keys=True, separators=(",", ":"))
-    recorded_at = datetime.now(timezone.utc).isoformat()
+    recorded_at = datetime.now(UTC).isoformat()
     record = {
-        "history_id": 1, "analysis_run_id": "run-fixture:1", "input_sha256": "a" * 64,
-        "output_sha256": "b" * 64, "directional_json": directional_json,
-        "scenarios_json": scenarios_json, "recorded_at": recorded_at,
+        "history_id": 1,
+        "analysis_run_id": "run-fixture:1",
+        "input_sha256": "a" * 64,
+        "output_sha256": "b" * 64,
+        "directional_json": directional_json,
+        "scenarios_json": scenarios_json,
+        "recorded_at": recorded_at,
     }
-    payload = json.dumps({"previous_hash": "", "record": record}, sort_keys=True, separators=(",", ":"))
+    payload = json.dumps(
+        {"previous_hash": "", "record": record}, sort_keys=True, separators=(",", ":")
+    )
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
     con = sqlite3.connect(decision_db)
     con.execute("""CREATE TABLE adjudicator_engine_outputs (
@@ -299,7 +358,16 @@ def test_unified_view_loads_hash_verified_directional_and_scenario_outputs(tmp_p
     )""")
     con.execute(
         "INSERT INTO adjudicator_engine_outputs VALUES (1,?,?,?,?,?,?,?,?)",
-        ("run-fixture:1", "a" * 64, "b" * 64, directional_json, scenarios_json, recorded_at, "", digest),
+        (
+            "run-fixture:1",
+            "a" * 64,
+            "b" * 64,
+            directional_json,
+            scenarios_json,
+            recorded_at,
+            "",
+            digest,
+        ),
     )
     con.commit()
     con.close()
@@ -322,18 +390,15 @@ def test_unified_view_loads_hash_verified_directional_and_scenario_outputs(tmp_p
     assert (long_plan["tp1"], long_plan["tp2"]) == (102.0, 104.0)
     assert result["brackets_status"] == "ENGINE_SCENARIOS_PERSISTED"
 
-
 def test_central_database_path_has_no_legacy_fallback(monkeypatch):
     monkeypatch.delenv("ATLAS_MARKET_DB_PATH", raising=False)
     assert dashboard._configured_path("ATLAS_MARKET_DB_PATH") is None
-
 
 def test_external_journal_paths_require_explicit_configuration(monkeypatch):
     monkeypatch.delenv("APEX_DECISION_DB_PATH", raising=False)
     monkeypatch.delenv("CHARTANALYZER_JOURNAL_DB_PATH", raising=False)
     assert dashboard._configured_path("APEX_DECISION_DB_PATH") is None
     assert dashboard._configured_path("CHARTANALYZER_JOURNAL_DB_PATH") is None
-
 
 def test_dashboard_storage_secret_must_be_strong(monkeypatch):
     monkeypatch.setenv("ATLAS_DASHBOARD_STORAGE_SECRET", "weak")
@@ -344,13 +409,11 @@ def test_dashboard_storage_secret_must_be_strong(monkeypatch):
     else:
         raise AssertionError("weak dashboard storage secret was accepted")
 
-
 def test_snapshot_is_unavailable_without_canonical_database_path(monkeypatch):
     monkeypatch.setattr(dashboard, "DB", None)
     result = dashboard._load_snapshot_uncached()
     assert result["status"] == "UNAVAILABLE"
     assert "no legacy database fallback" in result["error"]
-
 
 def test_configured_external_paths_must_be_absolute(monkeypatch):
     monkeypatch.setenv("ATLAS_MARKET_DB_PATH", "runtime/old.sqlite3")

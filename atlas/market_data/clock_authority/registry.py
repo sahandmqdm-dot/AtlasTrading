@@ -1,9 +1,10 @@
 """Explicit clock-source registry with auditable network-independence groups.
 
-The two NTP endpoints are pinned to addresses whose origin ASNs were
-checked through public ASN-origin DNS data:
-- 194.225.150.25 -> AS6736
-- 62.60.129.188 -> AS59441
+Independent NTP endpoints have origin ASNs checked through public
+Team Cymru ASN-origin DNS:
+- 194.225.150.25 -> AS6736 (IPM)
+- time.cloudflare.com -> 162.159.200.123 -> AS13335 (Cloudflare)
+- 62.60.129.188 -> AS59441 (HostIran)
 The distinct origin ASNs support network-level independence. They do not prove
 geographic or upstream-path independence, which remains a documented limitation.
 """
@@ -14,25 +15,46 @@ from .models import ClockSource
 
 DEFAULT_SOURCES = (
     ClockSource(
-        "ntp_ir_ipm_as6736", "NTP", "194.225.150.25", "asn_6736_ipm",
-        "PRIMARY", independence_verified=True,
+        "ntp_ir_ipm_as6736",
+        "NTP",
+        "194.225.150.25",
+        "asn_6736_ipm",
+        "PRIMARY",
+        independence_verified=True,
     ),
     ClockSource(
-        "ntp_hostiran_as59441", "NTP", "62.60.129.188", "asn_59441_hostiran",
-        "PRIMARY", independence_verified=True,
+        "ntp_hostiran_as59441",
+        "NTP",
+        "62.60.129.188",
+        "asn_59441_hostiran",
+        "PRIMARY",
+        independence_verified=True,
     ),
     # Additional sources remain unverified until their operator and routing
     # independence are established; observations from them cannot form quorum.
     ClockSource("ntp_ptb_1", "NTP", "ptbtime1.ptb.de", "ptb_ntp_pool", "SECONDARY"),
-    ClockSource("ntp_cloudflare", "NTP", "time.cloudflare.com", "cloudflare", "SECONDARY"),
+    ClockSource(
+        "ntp_cloudflare",
+        "NTP",
+        "time.cloudflare.com",
+        "asn_13335_cloudflare",
+        "PRIMARY",
+        independence_verified=True,
+    ),
     ClockSource("ntp_pool_eu", "NTP", "0.europe.pool.ntp.org", "ntp_pool", "SECONDARY"),
     # NTP Pool DNS is dynamic; keep candidates unverified and correlated as one group.
     ClockSource("ntp_pool_ir", "NTP", "ir.pool.ntp.org", "ntp_pool_unverified", "SECONDARY"),
     ClockSource("ntp_pool_asia", "NTP", "0.asia.pool.ntp.org", "ntp_pool_unverified", "SECONDARY"),
-    ClockSource("https_timeapi", "HTTPS", "https://timeapi.io/api/Time/current/zone?timeZone=UTC",
-                "timeapi_io", "TERTIARY"),
-    ClockSource("exchange_okx", "EXCHANGE", "https://www.okx.com/api/v5/public/time",
-                "okx", "TERTIARY"),
+    ClockSource(
+        "https_timeapi",
+        "HTTPS",
+        "https://timeapi.io/api/Time/current/zone?timeZone=UTC",
+        "timeapi_io",
+        "TERTIARY",
+    ),
+    ClockSource(
+        "exchange_okx", "EXCHANGE", "https://www.okx.com/api/v5/public/time", "okx", "TERTIARY"
+    ),
 )
 
 
