@@ -26,6 +26,7 @@ def _snapshot():
         observed_at=now - timedelta(seconds=2), candles=(candle,),
         mark_price=Decimal("103.1"), index_price=Decimal("103.0"),
         funding_rate=Decimal("0.0001"), open_interest=Decimal("5000"),
+        open_interest_unit="BASE_ASSET",
         field_provenance=tuple(
             FieldProvenance(
                 field_key=key, provider="bybit",
@@ -94,6 +95,19 @@ def test_exporter_creates_deterministic_content_addressed_manifest():
     assert document["schema_version"] == "atlas.evidence.v2"
     assert all(item["origin"] == "LIVE_RESPONSE" for item in document["evidence"])
     assert first.engine_id == "atlas"
+
+
+def test_exporter_rejects_missing_open_interest_unit():
+    from dataclasses import replace
+
+    now = datetime.now(UTC)
+    snapshot = replace(_snapshot(), open_interest_unit=None)
+    with pytest.raises(EvidenceExportError, match="open_interest_unit"):
+        export_futures_snapshot(
+            snapshot, timeframe="1m", as_of=now,
+            provenance=_provenance(snapshot, now),
+            engine_id="atlas", engine_version="6.0",
+        )
 
 
 def test_exporter_rejects_unknown_origin_value():
@@ -242,6 +256,7 @@ def test_exporter_rejects_risk_tiers_without_provider_observation_timestamp():
         observed_at=value.observed_at, candles=value.candles,
         mark_price=value.mark_price, index_price=value.index_price,
         funding_rate=value.funding_rate, open_interest=value.open_interest,
+        open_interest_unit=value.open_interest_unit,
         risk_tiers=(
             FuturesRiskTier(
                 1, Decimal("0"), Decimal("100000"), Decimal("0.005"),

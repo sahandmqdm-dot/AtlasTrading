@@ -111,6 +111,8 @@ class FuturesSnapshot:
     index_price: Decimal
     funding_rate: Decimal
     open_interest: Decimal
+    # Canonical exports currently accept base-asset OI only; unknown/contract units fail closed.
+    open_interest_unit: str | None = None
     risk_tiers: tuple[FuturesRiskTier, ...] = ()
     # Provider observation time is optional: never substitute local fetch time.
     risk_tiers_observed_at: datetime | None = None

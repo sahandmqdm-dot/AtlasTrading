@@ -484,7 +484,7 @@ def test_apex_snapshot_collect_route_returns_read_only_source_export(monkeypatch
         symbol="BTC-USDT-SWAP",
         timeframe="1m",
         as_of=datetime.now(UTC),
-        canonical_json='{"schema_version":"atlas.evidence.v2"}',
+        canonical_json='{"schema_version":"atlas.evidence.v2","payload":{"open_interest_unit":"BASE_ASSET"}}',
     )
     monkeypatch.setattr(
         okx_snapshot.OKXSnapshotAssembler,
@@ -500,6 +500,8 @@ def test_apex_snapshot_collect_route_returns_read_only_source_export(monkeypatch
     assert status == 200
     assert payload["snapshot_id"] == "snapshot-id"
     assert payload["provider"] == "okx"
+    import json
+    assert json.loads(payload["canonical_json"])["payload"]["open_interest_unit"] == "BASE_ASSET"
     assert payload["execution_mode"] == "READ_ONLY_RESEARCH"
     assert payload["execution_authorized"] is False
     assert payload["order_routes_available"] is False

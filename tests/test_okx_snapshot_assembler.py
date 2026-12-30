@@ -112,6 +112,7 @@ def test_okx_snapshot_exports_source_timestamps_and_conservative_availability():
     assert document["scope"]["provider"] == "okx"
     assert len(document["evidence"]) == 34
     assert document["payload"]["risk_tiers"] == []
+    assert document["payload"]["open_interest_unit"] == "BASE_ASSET"
     local_tiers = document["payload"]["risk_tier_observation"]
     assert local_tiers["schema"] == "apex.risk-tier-observation.v1"
     assert local_tiers["observation_kind"] == "LOCAL_CONFIG_OBSERVATION"
@@ -140,6 +141,22 @@ def test_okx_snapshot_exports_source_timestamps_and_conservative_availability():
     assert abs(
         (datetime.fromisoformat(funding["observed_at"]) - provider.now).total_seconds()
     ) <= 3
+
+
+def test_okx_snapshot_rejects_contract_count_when_oi_ccy_is_missing():
+    provider = FakeOKXProvider()
+    original_get_json = provider._get_json
+
+    def contract_count_only(path, params):
+        payload = original_get_json(path, params)
+        if path == "/api/v5/public/open-interest":
+            payload["data"][0].pop("oiCcy", None)
+            payload["data"][0]["oi"] = "98765"
+        return payload
+
+    provider._get_json = contract_count_only
+    with pytest.raises(ValueError, match="refusing contract-count fallback"):
+        OKXSnapshotAssembler(provider).fetch("BTCUSDT", "1m", 30)
 
 
 def test_okx_snapshot_rejects_future_source_observation():

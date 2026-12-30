@@ -2,6 +2,7 @@
 
 This adapter intentionally exposes public market data only; it has no order API.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -17,9 +18,18 @@ from atlas.market_data.base import OHLCV, MarketDataProvider, ProviderCapabiliti
 from atlas.market_data.trade_adapter_utils import build_trade_observation
 
 _INTERVALS = {
-    "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m",
-    "30m": "30m", "1h": "1H", "2h": "2H", "4h": "4H",
-    "6h": "6H", "12h": "12H", "1d": "1D", "1w": "1W",
+    "1m": "1m",
+    "3m": "3m",
+    "5m": "5m",
+    "15m": "15m",
+    "30m": "30m",
+    "1h": "1H",
+    "2h": "2H",
+    "4h": "4H",
+    "6h": "6H",
+    "12h": "12H",
+    "1d": "1D",
+    "1w": "1W",
 }
 
 
@@ -30,8 +40,9 @@ class BitgetMarketDataError(RuntimeError):
 class BitgetMarketDataProvider(MarketDataProvider):
     name = "bitget"
 
-    def __init__(self, timeout_seconds: float = 8.0,
-                 base_url: str = "https://api.bitget.com") -> None:
+    def __init__(
+        self, timeout_seconds: float = 8.0, base_url: str = "https://api.bitget.com"
+    ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
         self.timeout_seconds = timeout_seconds
@@ -39,8 +50,11 @@ class BitgetMarketDataProvider(MarketDataProvider):
 
     def capabilities(self) -> ProviderCapabilities:
         return ProviderCapabilities(
-            futures_ohlcv=True, funding_rate=True, open_interest=True, order_book=True,
-            public_trades=True
+            futures_ohlcv=True,
+            funding_rate=True,
+            open_interest=True,
+            order_book=True,
+            public_trades=True,
         )
 
     def _get_json(self, path: str, params: dict[str, str] | None = None) -> dict:
@@ -52,12 +66,22 @@ class BitgetMarketDataProvider(MarketDataProvider):
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
                 payload = json.loads(response.read().decode("utf-8"))
-        except (HTTPError, URLError, TimeoutError, OSError,
-                UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (
+            HTTPError,
+            URLError,
+            TimeoutError,
+            OSError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+        ) as exc:
             raise BitgetMarketDataError(f"Bitget request failed for {path}: {exc}") from exc
         if not isinstance(payload, dict) or payload.get("code") != "00000":
             code = payload.get("code", "invalid") if isinstance(payload, dict) else "invalid"
-            message = payload.get("msg", "invalid response") if isinstance(payload, dict) else "invalid response"
+            message = (
+                payload.get("msg", "invalid response")
+                if isinstance(payload, dict)
+                else "invalid response"
+            )
             raise BitgetMarketDataError(f"Bitget API error {code}: {message}")
         return payload
 
@@ -79,31 +103,29 @@ class BitgetMarketDataProvider(MarketDataProvider):
         return number
 
     def fetch_available_symbols(self) -> list[str]:
-        payload = self._get_json(
-            "/api/v2/mix/market/contracts", {"productType": "USDT-FUTURES"}
-        )
+        payload = self._get_json("/api/v2/mix/market/contracts", {"productType": "USDT-FUTURES"})
         rows = payload.get("data")
         if not isinstance(rows, list):
             raise BitgetMarketDataError("Bitget contracts response is missing data")
-        symbols = sorted({
-            str(row.get("symbol", "")).upper()
-            for row in rows
-            if row.get("quoteCoin") == "USDT"
-            and row.get("symbolType") == "perpetual"
-            and row.get("symbolStatus") == "normal"
-            # isRwa=YES identifies tokenized real-world assets such as equities
-            # and commodities; Atlas v6 is crypto-futures-only.
-            and row.get("isRwa") == "NO"
-            and re.fullmatch(r"[A-Z0-9]{2,25}USDT", str(row.get("symbol", "")).upper())
-        })
+        symbols = sorted(
+            {
+                str(row.get("symbol", "")).upper()
+                for row in rows
+                if row.get("quoteCoin") == "USDT"
+                and row.get("symbolType") == "perpetual"
+                and row.get("symbolStatus") == "normal"
+                # isRwa=YES identifies tokenized real-world assets such as equities
+                # and commodities; Atlas v6 is crypto-futures-only.
+                and row.get("isRwa") == "NO"
+                and re.fullmatch(r"[A-Z0-9]{2,25}USDT", str(row.get("symbol", "")).upper())
+            }
+        )
         if not symbols:
             raise BitgetMarketDataError("Bitget returned no active USDT perpetual contracts")
         return symbols
 
     def fetch_tickers(self) -> list[dict]:
-        payload = self._get_json(
-            "/api/v2/mix/market/tickers", {"productType": "USDT-FUTURES"}
-        )
+        payload = self._get_json("/api/v2/mix/market/tickers", {"productType": "USDT-FUTURES"})
         rows = payload.get("data")
         if not isinstance(rows, list):
             raise BitgetMarketDataError("Bitget tickers response is missing data")
@@ -159,6 +181,7 @@ class BitgetMarketDataProvider(MarketDataProvider):
             "symbol": normalized,
             "funding_rate": float(funding),
             "open_interest": float(oi),
+            "open_interest_unit": "BASE_ASSET",
             "turnover_24h": float(self._positive(row["usdtVolume"], "24h USDT turnover")),
             "price_change_24h_pct": float(Decimal(str(row["change24h"])) * 100),
             "timestamp": datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC).isoformat(),
@@ -184,13 +207,22 @@ class BitgetMarketDataProvider(MarketDataProvider):
             for row in reversed(rows):
                 if not isinstance(row, dict):
                     raise ValueError("Bitget trade row must be an object")
-                observations.append(build_trade_observation(
-                    source=self.name, instrument=normalized, channel="rest_recent_trades",
-                    row=row, trade_id=row.get("execId"), event_time_ms=row.get("ts"),
-                    price=row.get("price"), quantity=row.get("size"), side=row.get("side"),
-                    received_at=received_at, processed_at=processed_at,
-                    source_clock="BITGET_PUBLIC_FILL_TS",
-                ))
+                observations.append(
+                    build_trade_observation(
+                        source=self.name,
+                        instrument=normalized,
+                        channel="rest_recent_trades",
+                        row=row,
+                        trade_id=row.get("execId"),
+                        event_time_ms=row.get("ts"),
+                        price=row.get("price"),
+                        quantity=row.get("size"),
+                        side=row.get("side"),
+                        received_at=received_at,
+                        processed_at=processed_at,
+                        source_clock="BITGET_PUBLIC_FILL_TS",
+                    )
+                )
         except (ValueError, TypeError) as exc:
             raise BitgetMarketDataError(f"Invalid Bitget public trade data: {exc}") from exc
         return tuple(observations)
@@ -203,8 +235,12 @@ class BitgetMarketDataProvider(MarketDataProvider):
             raise ValueError("limit must be between 1 and 1000")
         payload = self._get_json(
             "/api/v2/mix/market/candles",
-            {"productType": "USDT-FUTURES", "symbol": normalized,
-             "granularity": _INTERVALS[timeframe], "limit": str(limit)},
+            {
+                "productType": "USDT-FUTURES",
+                "symbol": normalized,
+                "granularity": _INTERVALS[timeframe],
+                "limit": str(limit),
+            },
         )
         rows = payload.get("data")
         if not isinstance(rows, list):
@@ -226,11 +262,19 @@ class BitgetMarketDataProvider(MarketDataProvider):
                 if ts in seen:
                     raise ValueError("duplicate candle timestamp")
                 seen.add(ts)
-                parsed.append(OHLCV(
-                    timestamp=datetime.fromtimestamp(ts / 1000, tz=UTC),
-                    open=open_price, high=high, low=low, close=close,
-                    volume=volume, symbol=normalized, timeframe=timeframe, source=self.name,
-                ))
+                parsed.append(
+                    OHLCV(
+                        timestamp=datetime.fromtimestamp(ts / 1000, tz=UTC),
+                        open=open_price,
+                        high=high,
+                        low=low,
+                        close=close,
+                        volume=volume,
+                        symbol=normalized,
+                        timeframe=timeframe,
+                        source=self.name,
+                    )
+                )
         except (ValueError, TypeError, InvalidOperation, OverflowError) as exc:
             raise BitgetMarketDataError(f"Invalid Bitget candle data: {exc}") from exc
         return sorted(parsed, key=lambda candle: candle.timestamp)
@@ -262,7 +306,9 @@ class BitgetMarketDataProvider(MarketDataProvider):
                 raise BitgetMarketDataError("Bitget order book has invalid ts") from exc
         processed_at = datetime.now(UTC)
         raw_payload_hash = hashlib.sha256(
-            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+                "utf-8"
+            )
         ).hexdigest()
         return {
             **data,

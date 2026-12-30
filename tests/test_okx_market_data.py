@@ -159,9 +159,26 @@ def test_derivatives_metrics_normalize_funding_depth_and_liquidations():
 
     assert metrics["funding_rate"] == pytest.approx(0.0001)
     assert metrics["open_interest"] == pytest.approx(100.5)
+    assert metrics["open_interest_unit"] == "BASE_ASSET"
     assert metrics["order_flow_imbalance"] == pytest.approx((1000 - 500) / (1000 + 500), abs=1e-6)
     assert metrics["liquidation_imbalance"] == pytest.approx(0.5)
     assert metrics["liquidation_count"] == 2
+
+
+def test_derivatives_metrics_rejects_contract_count_fallback_when_oi_ccy_missing():
+    provider = OKXMarketDataProvider()
+    payloads = {
+        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001"}]},
+        # `oi` is deliberately present: it is a contract count, not base quantity.
+        "/api/v5/public/open-interest": {"data": [{"oi": "10050"}]},
+        "/api/v5/market/books": {
+            "data": [{"bids": [["100", "10"]], "asks": [["101", "5"]]}],
+        },
+        "/api/v5/public/liquidation-orders": {"data": []},
+    }
+    with patch.object(provider, "_get_json", side_effect=lambda path, _params: payloads[path]):
+        with pytest.raises(OKXMarketDataError, match="refusing contract-count fallback"):
+            provider.fetch_derivatives_metrics("BTCUSDT")
 
 
 def test_historical_open_interest_array_rows_and_change_are_normalized():
