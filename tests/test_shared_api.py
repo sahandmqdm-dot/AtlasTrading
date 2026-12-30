@@ -118,6 +118,7 @@ def test_health_is_minimal_and_never_advertises_live_execution(tmp_path: Path) -
         "order-book-pit-gate.v1",
         "apex-snapshot-research.v1",
         "futures-universe-catalog.v1",
+        "canonical-market-events-read.v1",
         "market-context.v1",
     ]
     assert payload["dry_run"] is True

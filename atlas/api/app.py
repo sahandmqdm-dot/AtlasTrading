@@ -13,9 +13,11 @@ import ipaddress
 import json
 import math
 import os
+import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -51,6 +53,22 @@ _APEX_BULK_CONTEXT_LOCK = threading.Lock()
 _APEX_BULK_CONTEXT_CACHE: dict[str, Any] | None = None
 _APEX_BULK_CONTEXT_CACHED_AT = 0.0
 _APEX_BULK_CONTEXT_TTL_SECONDS = 15.0
+
+
+ACTIVE_FUTURES_SYMBOLS = frozenset({
+    "BTCUSDT", "ETHUSDT", "ZECUSDT", "SOLUSDT", "XRPUSDT", "NEARUSDT",
+})
+
+# Canonical research symbols mapped to the exact symbols stored per venue.
+# KuCoin BTC linear perpetual is XBTUSDTM; do not normalize it to BTCUSDTM.
+PERPETUAL_SYMBOL_BY_VENUE = {
+    "BTCUSDT": {"bitget": "BTCUSDT", "gate": "BTC_USDT", "kucoin": "XBTUSDTM", "mexc": "BTC_USDT", "okx": "BTC-USDT-SWAP"},
+    "ETHUSDT": {"bitget": "ETHUSDT", "gate": "ETH_USDT", "kucoin": "ETHUSDTM", "mexc": "ETH_USDT", "okx": "ETH-USDT-SWAP"},
+    "ZECUSDT": {"bitget": "ZECUSDT", "gate": "ZEC_USDT", "kucoin": "ZECUSDTM", "mexc": "ZEC_USDT", "okx": "ZEC-USDT-SWAP"},
+    "SOLUSDT": {"bitget": "SOLUSDT", "gate": "SOL_USDT", "kucoin": "SOLUSDTM", "mexc": "SOL_USDT", "okx": "SOL-USDT-SWAP"},
+    "XRPUSDT": {"bitget": "XRPUSDT", "gate": "XRP_USDT", "kucoin": "XRPUSDTM", "mexc": "XRP_USDT", "okx": "XRP-USDT-SWAP"},
+    "NEARUSDT": {"bitget": "NEARUSDT", "gate": "NEAR_USDT", "kucoin": "NEARUSDTM", "mexc": "NEAR_USDT", "okx": "NEAR-USDT-SWAP"},
+}
 
 
 def _cached_okx_bulk_context(assembler: Any) -> dict[str, Any]:
@@ -98,6 +116,19 @@ def _deny(request: Request) -> JSONResponse | None:
         {"error": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"}
     )
 
+
+def _market_data_read_denied(request: Request) -> JSONResponse | None:
+    """Accept the main API token or a dedicated read-only market-data token."""
+    if _authorized(request):
+        return None
+    tokens = (os.getenv("ATLAS_READONLY_TOKEN", ""), os.getenv("CHARTANALYZER_READONLY_TOKEN", ""))
+    supplied = request.headers.get("authorization", "")
+    scheme, _, value = supplied.partition(" ")
+    if scheme.lower() == "bearer" and value and any(
+        len(token) >= 32 and hmac.compare_digest(value, token) for token in tokens
+    ):
+        return None
+    return _deny(request)
 
 def _clock_authority_denied(request: Request) -> JSONResponse | None:
     """Allow the normal Atlas API token or a dedicated read-only clock consumer token."""
@@ -167,6 +198,7 @@ async def health(request: Request) -> JSONResponse:
                 "order-book-pit-gate.v1",
                 "apex-snapshot-research.v1",
                 "futures-universe-catalog.v1",
+                "canonical-market-events-read.v1",
                 "market-context.v1",
             ],
             "runtime": "windows-or-cross-platform",
@@ -997,6 +1029,322 @@ async def futures_universe_catalog(request: Request) -> JSONResponse:
     )
 
 
+def _market_data_partition_paths(data_dir: Path, primary_path: Path) -> tuple[Path, ...]:
+    """Resolve the manifest-backed logical store without mutating any partition."""
+    primary = primary_path.resolve()
+    manifest_path = data_dir / "atlas_market_data_partition_manifest.json"
+    if not manifest_path.is_file():
+        return (primary,)
+
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
+        if not isinstance(manifest, dict) or manifest.get("schema") != "atlas_market_data_partition_manifest_v1":
+            raise ValueError("unsupported_partition_manifest_schema")
+        entries = manifest.get("partitions")
+        if not isinstance(entries, list) or not entries:
+            raise ValueError("partition_manifest_has_no_partitions")
+
+        primary_key = os.path.normcase(str(primary))
+        primary_seen = False
+        seen: set[str] = set()
+        archives: list[Path] = []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError("invalid_partition_entry")
+            raw_path = entry.get("path")
+            if not isinstance(raw_path, str) or not raw_path.strip():
+                raise ValueError("partition_path_missing")
+            candidate = Path(raw_path)
+            if not candidate.is_absolute():
+                candidate = data_dir / candidate
+            candidate = candidate.resolve()
+            key = os.path.normcase(str(candidate))
+            if key in seen:
+                raise ValueError("duplicate_partition_path")
+            seen.add(key)
+            if not candidate.is_file():
+                raise FileNotFoundError(f"partition_file_missing:{candidate.name}")
+
+            is_read_only_archive = entry.get("read_only_archive") is True
+            if key == primary_key:
+                if is_read_only_archive:
+                    raise ValueError("primary_partition_marked_archive")
+                primary_seen = True
+            else:
+                if not is_read_only_archive:
+                    raise ValueError("non_primary_partition_must_be_read_only")
+                archives.append(candidate)
+
+        if not primary_seen:
+            raise ValueError("primary_partition_not_in_manifest")
+        return (primary, *archives)
+    except (OSError, TypeError, ValueError, KeyError) as exc:
+        raise ValueError(f"invalid_market_data_partition_manifest:{type(exc).__name__}") from exc
+
+
+def _attach_market_data_partitions(db: sqlite3.Connection, paths: tuple[Path, ...]) -> tuple[str, ...]:
+    """Attach every archive read-only and verify schema parity before querying."""
+    tables = {row[0] for row in db.execute("SELECT name FROM main.sqlite_master WHERE type='table'")}
+    if "market_events" not in tables:
+        raise sqlite3.DatabaseError("primary_market_events_table_missing")
+    primary_columns = tuple(row[1] for row in db.execute("PRAGMA main.table_info(market_events)"))
+    if not primary_columns:
+        raise sqlite3.DatabaseError("primary_market_events_schema_missing")
+
+    schemas = ["main"]
+    for index, path in enumerate(paths[1:], start=1):
+        alias = f"partition_{index}"
+        db.execute(f"ATTACH DATABASE ? AS {alias}", (path.as_uri() + "?mode=ro",))
+        tables = {
+            row[0]
+            for row in db.execute(f"SELECT name FROM {alias}.sqlite_master WHERE type='table'")
+        }
+        columns = tuple(row[1] for row in db.execute(f"PRAGMA {alias}.table_info(market_events)"))
+        if "market_events" not in tables or columns != primary_columns:
+            raise sqlite3.DatabaseError(f"partition_schema_mismatch:{alias}")
+        schemas.append(alias)
+
+    db.execute("PRAGMA query_only=ON")
+    return tuple(schemas)
+
+
+def _pit_event_rejection_reasons(item: dict[str, Any]) -> list[str]:
+    """Fail closed on missing lineage, backfills, or invalid timestamp ordering."""
+    reasons: list[str] = []
+    if item.get("is_backfill"):
+        reasons.append("BACKFILL_EVENT")
+    if not isinstance(item.get("source"), str) or not item["source"].strip():
+        reasons.append("SOURCE_MISSING")
+
+    raw_hash = item.get("raw_payload_hash")
+    if (
+        not isinstance(raw_hash, str)
+        or len(raw_hash) != 64
+        or any(char not in "0123456789abcdef" for char in raw_hash.lower())
+    ):
+        reasons.append("RAW_PAYLOAD_HASH_MISSING_OR_INVALID")
+    clock_evidence_id = item.get("clock_authority_evidence_id")
+    if not isinstance(clock_evidence_id, str) or not clock_evidence_id.strip():
+        reasons.append("CLOCK_AUTHORITY_EVIDENCE_ID_MISSING")
+
+    parsed: dict[str, datetime] = {}
+    for field in ("observed_at", "available_at", "received_at", "inserted_at"):
+        raw = item.get(field)
+        if not isinstance(raw, str) or not raw.strip():
+            reasons.append(f"{field.upper()}_MISSING_OR_INVALID")
+            continue
+        try:
+            value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            reasons.append(f"{field.upper()}_MISSING_OR_INVALID")
+            continue
+        if value.tzinfo is None or value.utcoffset() is None:
+            reasons.append(f"{field.upper()}_TIMEZONE_UNKNOWN")
+            continue
+        parsed[field] = value.astimezone(UTC)
+
+    if len(parsed) == 4:
+        if parsed["observed_at"] > parsed["available_at"]:
+            reasons.append("OBSERVED_AFTER_AVAILABLE")
+        if parsed["available_at"] > parsed["received_at"]:
+            reasons.append("AVAILABLE_AFTER_RECEIVED")
+        if parsed["received_at"] < parsed["observed_at"]:
+            reasons.append("RECEIVED_BEFORE_OBSERVED")
+        if parsed["inserted_at"] < parsed["received_at"]:
+            reasons.append("INSERTED_BEFORE_RECEIVED")
+
+    if item.get("kind") == "ORDERBOOK" and not item.get("snapshot_id"):
+        reasons.append("ORDERBOOK_SNAPSHOT_ID_MISSING")
+    return reasons
+
+
+async def market_data_events(request: Request) -> JSONResponse:
+    """Read bounded, append-only Atlas market events; never writes or authorizes risk."""
+    denied = _market_data_read_denied(request)
+    if denied:
+        return denied
+
+    symbol = request.query_params.get("symbol", "BTCUSDT").strip().upper()
+    canonical = symbol.replace("_", "").replace("-", "")
+    if canonical not in ACTIVE_FUTURES_SYMBOLS:
+        return JSONResponse(
+            {"error": "symbol is outside the active Atlas research universe",
+             "error_code": "SYMBOL_OUT_OF_SCOPE", "supported_symbols": sorted(ACTIVE_FUTURES_SYMBOLS)},
+            status_code=422,
+        )
+
+    market_type = request.query_params.get("market_type", "PERPETUAL").strip().upper()
+    if market_type not in {"PERPETUAL", "MARGIN"}:
+        return JSONResponse({"error": "market_type must be PERPETUAL or MARGIN"}, status_code=422)
+    allowed_venues = set(PERPETUAL_SYMBOL_BY_VENUE[canonical]) if market_type == "PERPETUAL" else {"nobitex"}
+    venue = request.query_params.get("venue", "").strip().lower()
+    if venue and venue not in allowed_venues:
+        return JSONResponse(
+            {"error": "venue is not enabled for the requested market_type",
+             "supported_venues": sorted(allowed_venues)}, status_code=422
+        )
+
+    kind = request.query_params.get("kind", "").strip().upper()
+    allowed_kinds = {"CANDLE", "TICKER", "ORDERBOOK", "TRADE", "TRADE_AGGREGATE"}
+    if market_type == "MARGIN":
+        allowed_kinds = {"INSTRUMENT", "ORDERBOOK", "TRADE"}
+    if kind and kind not in allowed_kinds:
+        return JSONResponse({"error": "unsupported event kind", "supported_kinds": sorted(allowed_kinds)}, status_code=422)
+
+    try:
+        limit = int(request.query_params.get("limit", "100"))
+    except ValueError:
+        return JSONResponse({"error": "limit must be an integer between 1 and 500"}, status_code=422)
+    if not 1 <= limit <= 500:
+        return JSONResponse({"error": "limit must be an integer between 1 and 500"}, status_code=422)
+
+    available_from = request.query_params.get("available_from", "").strip()
+    if available_from:
+        try:
+            parsed = datetime.fromisoformat(available_from.replace("Z", "+00:00"))
+            if parsed.tzinfo is None or parsed.utcoffset() is None:
+                raise ValueError
+            available_from = parsed.astimezone(UTC).isoformat()
+        except ValueError:
+            return JSONResponse({"error": "available_from must be timezone-aware ISO-8601"}, status_code=422)
+
+    db_path = request.app.state.data_dir / "atlas_market_data.sqlite3"
+    manifest_path = request.app.state.data_dir / "atlas_market_data_partition_manifest.json"
+    if not db_path.is_file():
+        if manifest_path.is_file():
+            return JSONResponse({
+                "schema": "atlas.market-events.read.v1", "status": "UNAVAILABLE",
+                "error_code": "PARTITIONED_STORE_PRIMARY_MISSING",
+                "risk_authorized": False, "execution_authorized": False,
+            }, status_code=503)
+        return JSONResponse(
+            {"schema": "atlas.market-events.read.v1", "status": "NOT_INITIALIZED",
+             "events": [], "count": 0, "total_matching": 0,
+             "risk_authorized": False, "execution_authorized": False}, status_code=503
+        )
+
+    venue_symbols = (
+        PERPETUAL_SYMBOL_BY_VENUE[canonical]
+        if market_type == "PERPETUAL"
+        else {"nobitex": canonical}
+    )
+    venue_values = sorted(venue_symbols)
+    venue_symbol_filter = " OR ".join(
+        "(e.venue=? AND e.symbol=?)" for _ in venue_values
+    )
+    clauses = [
+        "e.market_type=?",
+        "(" + venue_symbol_filter + ")",
+        "e.kind IN (" + ",".join("?" for _ in (kind,) if kind) + ")" if kind else "1=1",
+    ]
+    params: list[Any] = [
+        market_type,
+        *[value for venue_name in venue_values for value in (venue_name, venue_symbols[venue_name])],
+    ]
+    if kind:
+        params.append(kind)
+    if available_from:
+        clauses.append("e.available_at >= ?")
+        params.append(available_from)
+    if venue:
+        clauses.append("e.venue=?")
+        params.append(venue)
+    where = " AND ".join(clauses)
+    partition_count = 1
+
+    try:
+        partition_paths = _market_data_partition_paths(request.app.state.data_dir, db_path)
+        partition_count = len(partition_paths)
+        uri = db_path.resolve().as_uri() + "?mode=ro"
+        db = sqlite3.connect(uri, uri=True, timeout=5)
+        db.row_factory = sqlite3.Row
+        try:
+            schemas = _attach_market_data_partitions(db, partition_paths)
+            selected_columns = (
+                "event_id,venue,symbol,market_type,kind,exchange_ts_ms,received_at,available_at,"
+                "observed_at,source,payload_json,schema_version,sequence,snapshot_id,is_backfill,"
+                "raw_payload_hash,clock_authority_evidence_id,inserted_at"
+            )
+            branches: list[str] = []
+            query_params: list[Any] = []
+            for index, schema in enumerate(schemas):
+                exclusions = [
+                    f"NOT EXISTS (SELECT 1 FROM {previous}.market_events prior "
+                    "WHERE prior.event_id=e.event_id)"
+                    for previous in schemas[:index]
+                ]
+                if index:
+                    for previous in schemas[:index]:
+                        conflict = db.execute(
+                            f"""SELECT 1 FROM {schema}.market_events e
+                                JOIN {previous}.market_events prior ON prior.event_id=e.event_id
+                                WHERE {where} AND (
+                                    prior.venue<>e.venue OR prior.symbol<>e.symbol
+                                    OR prior.market_type<>e.market_type OR prior.kind<>e.kind
+                                    OR prior.payload_json<>e.payload_json
+                                    OR prior.raw_payload_hash IS NOT e.raw_payload_hash
+                                    OR prior.clock_authority_evidence_id IS NOT e.clock_authority_evidence_id
+                                ) LIMIT 1""",
+                            params,
+                        ).fetchone()
+                        if conflict:
+                            raise sqlite3.DatabaseError("partition_event_id_conflict")
+                exclusion_sql = " AND " + " AND ".join(exclusions) if exclusions else ""
+                branches.append(
+                    f"SELECT {selected_columns} FROM {schema}.market_events e "
+                    f"WHERE {where}{exclusion_sql}"
+                )
+                query_params.extend(params)
+
+            combined = " UNION ALL ".join(branches)
+            total = db.execute(
+                f"SELECT COUNT(*) FROM ({combined})", query_params
+            ).fetchone()[0]
+            rows = db.execute(
+                f"""SELECT * FROM ({combined})
+                    ORDER BY COALESCE(available_at,received_at) DESC, received_at DESC
+                    LIMIT ?""",
+                [*query_params, limit],
+            ).fetchall()
+        finally:
+            db.close()
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+        return JSONResponse({
+            "schema": "atlas.market-events.read.v1", "status": "UNAVAILABLE",
+            "error_code": "PARTITIONED_STORE_READ_FAILED",
+            "detail": " ".join(str(exc).split())[:160],
+            "risk_authorized": False, "execution_authorized": False,
+        }, status_code=503)
+
+    events = []
+    try:
+        for row in rows:
+            item = dict(row)
+            item["payload"] = json.loads(item.pop("payload_json"))
+            item["is_backfill"] = bool(item["is_backfill"])
+            item["pit_rejection_reasons"] = _pit_event_rejection_reasons(item)
+            item["pit_candidate"] = not item["pit_rejection_reasons"]
+            events.append(item)
+    except (TypeError, json.JSONDecodeError):
+        return JSONResponse({"schema": "atlas.market-events.read.v1", "status": "DEGRADED",
+                             "error_code": "INVALID_STORED_EVENT_PAYLOAD",
+                             "risk_authorized": False, "execution_authorized": False}, status_code=503)
+
+    clock_gate = _evaluate_clock_authority_ingestion_gate(request.app.state.data_dir)
+    return JSONResponse({
+        "schema": "atlas.market-events.read.v1", "status": "OK" if events else "NO_DATA",
+        "symbol": canonical, "market_type": market_type,
+        "venues": sorted({event["venue"] for event in events}),
+        "kind": kind or "ALL_SUPPORTED", "count": len(events), "total_matching": total,
+        "limit": limit, "available_from": available_from or None, "events": events,
+        "data_store_mode": "PARTITIONED_READ_ONLY" if partition_count > 1 else "SINGLE_FILE",
+        "partition_count": partition_count,
+        "pit_status": "CANDIDATES_REQUIRE_GAP_AND_LINEAGE_VALIDATION",
+        "clock_gate": clock_gate,
+        "risk_evidence_complete": False, "risk_authorized": False,
+        "execution_authorized": False, "order_submission_enabled": False,
+    })
+
 async def collect_apex_snapshot(request: Request) -> JSONResponse:
     """Collect a source-provenance OKX snapshot for APEX; never analyze or trade."""
     denied = _deny(request)
@@ -1246,6 +1594,7 @@ def create_app(*, api_token: str | None = None, data_dir: str | Path | None = No
             Route("/api/v1/fleet/bots", bots, methods=["GET"]),
             Route("/api/v1/replay/events", replay_events, methods=["GET"]),
             Route("/api/v1/market-data/futures-universe", futures_universe_catalog, methods=["GET"]),
+            Route("/api/v1/market-data/events", market_data_events, methods=["GET"]),
             Route("/api/v1/research/apex-snapshot/collect", collect_apex_snapshot, methods=["GET"]),
             Route(
                 "/api/v1/research/apex-snapshot/analyze",
