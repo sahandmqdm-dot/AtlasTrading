@@ -15,7 +15,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MARKET_DATA_DB = REPO_ROOT / "runtime" / "atlas_market_data.sqlite3"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class MarketDataConflictError(ValueError):
@@ -74,6 +74,11 @@ def _validate_event(event: dict[str, Any]) -> str:
         or any(c not in "0123456789abcdef" for c in raw_hash.lower())
     ):
         raise ValueError("raw_payload_hash must be a SHA-256 hex digest")
+    clock_evidence_id = event.get("clock_authority_evidence_id")
+    if clock_evidence_id is not None and (
+        not isinstance(clock_evidence_id, str) or not clock_evidence_id.strip()
+    ):
+        raise ValueError("clock_authority_evidence_id must be a non-empty string")
     return _json_object(event["payload"])
 
 
@@ -146,6 +151,7 @@ class AtlasMarketDataDatabase:
                     snapshot_id TEXT,
                     is_backfill INTEGER NOT NULL DEFAULT 0 CHECK(is_backfill IN (0,1)),
                     raw_payload_hash TEXT,
+                    clock_authority_evidence_id TEXT,
                     inserted_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_market_events_lookup
@@ -196,6 +202,13 @@ class AtlasMarketDataDatabase:
                 );
                 """
             )
+            market_event_columns = {
+                item[1] for item in db.execute("PRAGMA table_info(market_events)")
+            }
+            if "clock_authority_evidence_id" not in market_event_columns:
+                db.execute(
+                    "ALTER TABLE market_events ADD COLUMN clock_authority_evidence_id TEXT"
+                )
             row = db.execute(
                 "SELECT value FROM market_data_meta WHERE key='schema_version'"
             ).fetchone()
@@ -250,13 +263,14 @@ class AtlasMarketDataDatabase:
             event.get("snapshot_id"),
             int(bool(event.get("is_backfill", False))),
             raw_hash,
+            event.get("clock_authority_evidence_id"),
             _utc_now(),
         )
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             old = db.execute(
-                "SELECT venue,symbol,market_type,kind,payload_json "
-                "FROM market_events WHERE event_id=?",
+                "SELECT venue,symbol,market_type,kind,payload_json,raw_payload_hash,"
+                "clock_authority_evidence_id FROM market_events WHERE event_id=?",
                 (event["event_id"],),
             ).fetchone()
             if old is not None:
@@ -266,6 +280,8 @@ class AtlasMarketDataDatabase:
                     event["market_type"],
                     event["kind"],
                     payload_json,
+                    raw_hash,
+                    event.get("clock_authority_evidence_id"),
                 ):
                     raise MarketDataConflictError("Event ID reused with conflicting content")
                 db.rollback()
@@ -274,8 +290,8 @@ class AtlasMarketDataDatabase:
                 """INSERT INTO market_events(
                     event_id,venue,symbol,market_type,kind,exchange_ts_ms,received_at,
                     available_at,observed_at,source,payload_json,schema_version,sequence,
-                    snapshot_id,is_backfill,raw_payload_hash,inserted_at
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    snapshot_id,is_backfill,raw_payload_hash,clock_authority_evidence_id,inserted_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 values,
             )
             db.commit()
@@ -359,7 +375,7 @@ class AtlasMarketDataDatabase:
                 received_at TEXT NOT NULL, available_at TEXT, observed_at TEXT NOT NULL,
                 source TEXT NOT NULL, payload_json TEXT NOT NULL, schema_version INTEGER NOT NULL,
                 sequence TEXT, snapshot_id TEXT, is_backfill INTEGER NOT NULL,
-                raw_payload_hash TEXT
+                raw_payload_hash TEXT, clock_authority_evidence_id TEXT
             )""")
             db.execute("DELETE FROM incoming_events")
             incoming_rows = []
@@ -384,6 +400,7 @@ class AtlasMarketDataDatabase:
                         event.get("snapshot_id"),
                         int(bool(event.get("is_backfill", False))),
                         event.get("raw_payload_hash"),
+                        event.get("clock_authority_evidence_id"),
                     )
                 )
                 processed += 1
@@ -397,8 +414,8 @@ class AtlasMarketDataDatabase:
                 """INSERT INTO incoming_events(
                     event_id,venue,symbol,market_type,kind,exchange_ts_ms,received_at,
                     available_at,observed_at,source,payload_json,schema_version,sequence,
-                    snapshot_id,is_backfill,raw_payload_hash
-                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    snapshot_id,is_backfill,raw_payload_hash,clock_authority_evidence_id
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 incoming_rows,
             )
             conflict = db.execute(
@@ -427,10 +444,10 @@ class AtlasMarketDataDatabase:
                 """INSERT INTO market_events(
                     event_id,venue,symbol,market_type,kind,exchange_ts_ms,received_at,
                     available_at,observed_at,source,payload_json,schema_version,sequence,
-                    snapshot_id,is_backfill,raw_payload_hash,inserted_at
+                    snapshot_id,is_backfill,raw_payload_hash,clock_authority_evidence_id,inserted_at
                 ) SELECT event_id,venue,symbol,market_type,kind,exchange_ts_ms,received_at,
                          available_at,observed_at,source,payload_json,schema_version,sequence,
-                         snapshot_id,is_backfill,raw_payload_hash,?
+                         snapshot_id,is_backfill,raw_payload_hash,clock_authority_evidence_id,?
                   FROM incoming_events""",
                 (imported_at,),
             )

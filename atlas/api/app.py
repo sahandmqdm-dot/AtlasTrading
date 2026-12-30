@@ -1116,6 +1116,17 @@ def _pit_event_rejection_reasons(item: dict[str, Any]) -> list[str]:
     if not isinstance(item.get("source"), str) or not item["source"].strip():
         reasons.append("SOURCE_MISSING")
 
+    raw_hash = item.get("raw_payload_hash")
+    if (
+        not isinstance(raw_hash, str)
+        or len(raw_hash) != 64
+        or any(char not in "0123456789abcdef" for char in raw_hash.lower())
+    ):
+        reasons.append("RAW_PAYLOAD_HASH_MISSING_OR_INVALID")
+    clock_evidence_id = item.get("clock_authority_evidence_id")
+    if not isinstance(clock_evidence_id, str) or not clock_evidence_id.strip():
+        reasons.append("CLOCK_AUTHORITY_EVIDENCE_ID_MISSING")
+
     parsed: dict[str, datetime] = {}
     for field in ("observed_at", "available_at", "received_at", "inserted_at"):
         raw = item.get(field)
@@ -1251,7 +1262,8 @@ async def market_data_events(request: Request) -> JSONResponse:
             schemas = _attach_market_data_partitions(db, partition_paths)
             selected_columns = (
                 "event_id,venue,symbol,market_type,kind,exchange_ts_ms,received_at,available_at,"
-                "observed_at,source,payload_json,schema_version,sequence,snapshot_id,is_backfill,inserted_at"
+                "observed_at,source,payload_json,schema_version,sequence,snapshot_id,is_backfill,"
+                "raw_payload_hash,clock_authority_evidence_id,inserted_at"
             )
             branches: list[str] = []
             query_params: list[Any] = []
@@ -1270,6 +1282,8 @@ async def market_data_events(request: Request) -> JSONResponse:
                                     prior.venue<>e.venue OR prior.symbol<>e.symbol
                                     OR prior.market_type<>e.market_type OR prior.kind<>e.kind
                                     OR prior.payload_json<>e.payload_json
+                                    OR prior.raw_payload_hash IS NOT e.raw_payload_hash
+                                    OR prior.clock_authority_evidence_id IS NOT e.clock_authority_evidence_id
                                 ) LIMIT 1""",
                             params,
                         ).fetchone()

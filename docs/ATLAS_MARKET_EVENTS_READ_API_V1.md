@@ -19,7 +19,9 @@ The approved external Futures confirmation venues are exactly Bitget, Gate, KuCo
 
 ## Response and safety
 
-The response schema is `atlas.market-events.read.v1`. Each event preserves its event ID, venue, native symbol, market type, kind, timestamps, source, payload, backfill marker and PIT candidate assessment. Reads use SQLite read-only mode; partition archives must be declared read-only and schema-compatible. Missing stores, invalid manifests, missing partitions, conflicting event IDs and malformed payloads fail closed.
+The response schema is `atlas.market-events.read.v1`. Each event preserves its event ID, venue, native symbol, market type, kind, timestamps, source, payload, backfill marker, `raw_payload_hash`, `clock_authority_evidence_id`, and PIT candidate assessment. Schema v2 adds `clock_authority_evidence_id` through an additive migration; existing rows remain NULL and are not retroactively certified. Reads use SQLite read-only mode; partition archives must be declared read-only and schema-compatible. Missing stores, invalid manifests, missing partitions, conflicting event IDs and malformed payloads fail closed.
+
+A row is not a PIT candidate unless it carries a valid 64-character SHA-256 `raw_payload_hash` and a non-empty `clock_authority_evidence_id`, in addition to the timestamp/source checks. These fields are surfaced to consumers; their presence alone does not certify the underlying evidence or authorize trading. The ingestion writer preserves both fields for direct inserts and batch imports. Legacy rows without them remain readable for diagnostics but are explicitly rejected as PIT candidates.
 
 The response always declares `risk_authorized=false`, `execution_authorized=false`, and `order_submission_enabled=false`. `pit_candidate=true` is only a local lineage/timestamp screening result; it is not PIT certification.
 

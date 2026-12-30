@@ -109,6 +109,8 @@ def _insert_ticker(path, venue: str, symbol: str, now: datetime) -> None:
             },
             "schema_version": 1,
             "is_backfill": False,
+            "raw_payload_hash": "b" * 64,
+            "clock_authority_evidence_id": "clock-evidence-test-0002",
         }
     )
 
@@ -152,6 +154,37 @@ def test_market_events_endpoint_maps_only_approved_venues(
     assert payload["venues"] == [venue]
     assert payload["events"][0]["symbol"] == provider_symbol
     assert payload["events"][0]["pit_candidate"] is True
+    assert payload["events"][0]["raw_payload_hash"] == "b" * 64
+    assert payload["events"][0]["clock_authority_evidence_id"] == "clock-evidence-test-0002"
+    assert payload["risk_authorized"] is False
+    assert payload["execution_authorized"] is False
+
+
+def test_market_events_endpoint_marks_missing_lineage_not_pit_candidate(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        atlas_api, "_evaluate_clock_authority_ingestion_gate", lambda _path: _valid_clock_gate()
+    )
+    path = tmp_path / "atlas_market_data.sqlite3"
+    store = AtlasMarketDataDatabase(path)
+    event = {
+        "event_id": "legacy-no-lineage", "venue": "bitget", "symbol": "BTCUSDT",
+        "market_type": "PERPETUAL", "kind": "TICKER",
+        "received_at": datetime.now(UTC).isoformat(),
+        "available_at": datetime.now(UTC).isoformat(),
+        "observed_at": datetime.now(UTC).isoformat(), "source": "legacy.fixture",
+        "payload": {"open_interest": "25", "open_interest_unit": "BASE_ASSET"},
+        "schema_version": 1, "is_backfill": False,
+    }
+    store.insert_event(event)
+    status, payload = _request(
+        create_app(data_dir=tmp_path),
+        "/api/v1/market-data/events?symbol=BTCUSDT&market_type=PERPETUAL&kind=TICKER",
+    )
+    assert status == 200
+    item = payload["events"][0]
+    assert item["pit_candidate"] is False
+    assert "RAW_PAYLOAD_HASH_MISSING_OR_INVALID" in item["pit_rejection_reasons"]
+    assert "CLOCK_AUTHORITY_EVIDENCE_ID_MISSING" in item["pit_rejection_reasons"]
     assert payload["risk_authorized"] is False
     assert payload["execution_authorized"] is False
 
@@ -249,6 +282,8 @@ def _candle_event(event_id: str, *, close: str = "100") -> dict:
         "payload": {"close": close},
         "schema_version": 1,
         "is_backfill": False,
+        "raw_payload_hash": "c" * 64,
+        "clock_authority_evidence_id": "clock-evidence-test-0003",
     }
 
 
