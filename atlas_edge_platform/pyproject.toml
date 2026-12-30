@@ -12,7 +12,6 @@ websocket = ["websockets>=12,<16"]
 test = ["pytest>=8,<9"]
 [project.scripts]
 atlas-edge = "atlas_edge.cli:main"
-atlas-edge-transfer = "atlas_edge.transfer_worker:main"
 atlas-edge-tickers = "atlas_edge.ticker_collector:main"
 
 [tool.setuptools.packages.find]

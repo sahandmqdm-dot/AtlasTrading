@@ -34,3 +34,10 @@ python -m ruff check atlas_edge/clock.py atlas_edge/domain.py atlas_edge/quality
 ```
 
 Runtime state, databases, logs, spool files, and virtual environments are intentionally excluded from version control.
+
+## Transfer safety boundary
+
+- The legacy `TransferManager` uploader, `TransferWorker` CLI, and `deploy/transfer_once.py` are disabled. They previously deleted acknowledged rows from the VPS source database.
+- Do not use legacy transfer entrypoints or install an `atlas-edge-transfer` service.
+- The supported Nobitex Margin path is `deploy/export_nobitex_margin6_incremental.py`: it opens the source database read-only, tracks exact acknowledged event IDs in a separate sidecar ledger, and retains source rows.
+- ACK validation, readback hash, byte count, event count, and watermark advancement remain independent gates.

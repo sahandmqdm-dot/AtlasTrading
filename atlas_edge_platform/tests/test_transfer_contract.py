@@ -3,7 +3,6 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-
 from atlas_edge.transfer import TransferError, TransferManager
 
 
@@ -33,6 +32,7 @@ def test_exact_ack_required_before_purge(tmp_path):
     manager = TransferManager(source, tmp_path / "spool")
     meta = manager.create_batch("batch-test-001")
     target = Path(meta["path"])
+    source_hash_before = TransferManager.sha(source)
 
     with pytest.raises(TransferError):
         manager.acknowledge_and_purge("batch-test-001", {
@@ -46,7 +46,9 @@ def test_exact_ack_required_before_purge(tmp_path):
     assert source.exists()
 
     result = manager.acknowledge_and_purge("batch-test-001", exact_ack(meta))
-    assert result["status"] == "PURGED_ACKNOWLEDGED_BATCH"
+    assert result["status"] == "ARCHIVED_ACKNOWLEDGED_BATCH"
+    assert result["source_rows_deleted"] == 0
+    assert result["source_database_modified"] is False
     assert not target.exists()
     assert not (manager.spool_dir / "batch-test-001.manifest.json").exists()
     assert Path(result["receipt"]).exists()
@@ -56,12 +58,16 @@ def test_exact_ack_required_before_purge(tmp_path):
     assert archived["event_ids"] == meta["event_ids"]
     assert archived["sha256"] == meta["sha256"]
     assert source.exists()
+    with sqlite3.connect(source) as db:
+        assert db.execute("SELECT COUNT(*) FROM market_events").fetchone()[0] == 1
+    assert TransferManager.sha(source) == source_hash_before
 
 
 def test_acknowledged_purge_recovers_after_interruption(tmp_path):
     source = tmp_path / "source.sqlite3"
     source_db(source)
     manager = TransferManager(source, tmp_path / "spool")
+    source_hash_before = TransferManager.sha(source)
     meta = manager.create_batch("batch-test-002")
     ack = exact_ack(meta)
     ack_path = manager.spool_dir / "batch-test-002.ack.json"
@@ -72,6 +78,9 @@ def test_acknowledged_purge_recovers_after_interruption(tmp_path):
     assert not (recovered.spool_dir / "batch-test-002.manifest.json").exists()
     assert (recovered.completed_dir / "batch-test-002.ack.json").exists()
     assert source.exists()
+    with sqlite3.connect(source) as db:
+        assert db.execute("SELECT COUNT(*) FROM market_events").fetchone()[0] == 1
+    assert TransferManager.sha(source) == source_hash_before
 
 
 def test_receiver_endpoint_is_allowlisted(tmp_path):
@@ -79,7 +88,7 @@ def test_receiver_endpoint_is_allowlisted(tmp_path):
     source_db(source)
     manager = TransferManager(source, tmp_path / "spool")
     manager.create_batch("batch-test-003")
-    with pytest.raises(TransferError, match="not_allowlisted"):
+    with pytest.raises(TransferError, match="legacy_transfer_manager_disabled"):
         manager.upload_batch("batch-test-003", "http://127.0.0.1:8789/v2/events")
     assert (manager.spool_dir / "batch-test-003.sqlite3").exists()
 
@@ -93,6 +102,6 @@ def test_receiver_v1_and_test_ports_are_rejected(tmp_path):
         "http://100.75.247.95:8789/v2/events",
         "http://100.75.247.95:8791/v2/events",
     ):
-        with pytest.raises(TransferError, match="not_allowlisted"):
+        with pytest.raises(TransferError, match="legacy_transfer_manager_disabled"):
             manager.upload_batch("batch-test-004", url)
     assert (manager.spool_dir / "batch-test-004.sqlite3").exists()

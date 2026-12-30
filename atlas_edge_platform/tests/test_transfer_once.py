@@ -187,3 +187,12 @@ def test_select_rows_fails_closed_on_pit_timestamp_order_violation(tmp_path):
     with pytest.raises(mod.TransferError, match="pit_timestamp_order_violation"):
         mod.select_rows(db, datetime(2026, 12, 22, tzinfo=UTC).isoformat())
     db.close()
+
+
+def test_legacy_main_is_disabled_before_consuming_approval(tmp_path, monkeypatch):
+    approval = tmp_path / "transfer_approval.json"
+    approval.write_text(json.dumps({"approved": True}), encoding="utf-8")
+    monkeypatch.setattr(mod, "APPROVAL", approval)
+    with pytest.raises(mod.TransferError, match="legacy_transfer_once_disabled"):
+        mod.main()
+    assert approval.exists()

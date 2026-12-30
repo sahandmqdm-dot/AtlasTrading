@@ -1,6 +1,5 @@
 """Durable VPS snapshot transfer, exact ACK validation and safe spool cleanup."""
 import hashlib
-import http.client
 import json
 import os
 import re
@@ -8,7 +7,6 @@ import sqlite3
 import tempfile
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from .domain import utc_now
 
@@ -135,7 +133,9 @@ class TransferManager:
         pending = list(self.spool_dir.glob("*.manifest.json"))
         if pending:
             raise TransferError("pending_batch_must_be_acknowledged_before_new_batch")
-        src = sqlite3.connect(self.source_db, timeout=30)
+        source_uri = self.source_db.resolve().as_uri() + "?mode=ro"
+        src = sqlite3.connect(source_uri, uri=True, timeout=30)
+        src.execute("PRAGMA query_only=ON")
         src.row_factory = sqlite3.Row
         fd, tmp_name = tempfile.mkstemp(prefix=batch_id + ".", suffix=".sqlite3.tmp", dir=self.spool_dir)
         os.close(fd)
@@ -210,6 +210,7 @@ class TransferManager:
         return meta
 
     def acknowledge_and_purge(self, batch_id, ack):
+        """Validate ACK and purge only the local snapshot/manifest, never source rows."""
         manifest_path = self.spool_dir / (batch_id + ".manifest.json")
         target = self.spool_dir / (batch_id + ".sqlite3")
         if not manifest_path.exists():
@@ -225,90 +226,16 @@ class TransferManager:
         self._atomic_json(ack_path, ack)
         self._finish_purge(batch_id, meta, ack_path)
         return {
-            "status": "PURGED_ACKNOWLEDGED_BATCH",
+            "status": "ARCHIVED_ACKNOWLEDGED_BATCH",
             "batch_id": batch_id,
             "source_db_preserved": str(self.source_db),
+            "source_rows_deleted": 0,
+            "source_database_modified": False,
             "receipt": str(self.completed_dir / (batch_id + ".ack.json")),
         }
 
-    def _purge_source_events(self, meta):
-        """Purge only ACKed source IDs, keeping the SQLite write lock short.
-
-        The expensive payload readback/hash is completed before BEGIN IMMEDIATE.
-        market_events is append-only; after the readback hash is verified, the
-        write transaction rechecks that every ID still exists before deleting.
-        This avoids holding the single SQLite writer lock while JSON is decoded
-        and hashed, reducing contention with live collectors.
-        """
-        event_ids = meta.get("event_ids")
-        if not isinstance(event_ids, list) or len(event_ids) != int(meta.get("event_count", -1)):
-            raise TransferError("manifest_event_ids_missing_pending_preserved")
-        if not event_ids:
-            return 0
-        if len(set(event_ids)) != len(event_ids):
-            raise TransferError("manifest_duplicate_event_ids_pending_preserved")
-
-        conn = sqlite3.connect(self.source_db, timeout=30)
-        try:
-            conn.execute("PRAGMA busy_timeout=30000")
-            # Stage IDs in a TEMP table and commit that work before touching the
-            # main database. TEMP-table writes do not acquire the main DB writer.
-            conn.execute("CREATE TEMP TABLE IF NOT EXISTS purge_ids(event_id TEXT PRIMARY KEY)")
-            conn.execute("DELETE FROM purge_ids")
-            conn.executemany(
-                "INSERT INTO purge_ids(event_id) VALUES(?)",
-                [(str(event_id),) for event_id in event_ids],
-            )
-            conn.commit()
-
-            rows = conn.execute(
-                """SELECT e.event_id,e.payload_json FROM market_events e
-                   JOIN purge_ids p ON p.event_id=e.event_id ORDER BY e.event_id"""
-            ).fetchall()
-            if not rows:
-                conn.commit()
-                return 0
-            if len(rows) != len(event_ids):
-                raise TransferError("source_event_set_changed_pending_preserved")
-
-            digest = hashlib.sha256()
-            for event_id, payload_json in rows:
-                payload = json.loads(payload_json)
-                canonical = json.dumps(
-                    payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-                )
-                digest.update(event_id.encode())
-                digest.update(bytes((0,)))
-                digest.update(canonical.encode())
-                digest.update(bytes((10,)))
-            if digest.hexdigest().lower() != meta.get("expected_readback_hash", "").lower():
-                raise TransferError("source_event_hash_mismatch_pending_preserved")
-            # End the read snapshot before acquiring the writer lock.
-            conn.commit()
-
-            conn.execute("BEGIN IMMEDIATE")
-            still_present = int(conn.execute(
-                """SELECT COUNT(*) FROM market_events e
-                   JOIN purge_ids p ON p.event_id=e.event_id"""
-            ).fetchone()[0])
-            if still_present != len(event_ids):
-                raise TransferError("source_event_set_changed_pending_preserved")
-            conn.execute(
-                "DELETE FROM market_events WHERE event_id IN (SELECT event_id FROM purge_ids)"
-            )
-            deleted = int(conn.execute("SELECT changes()").fetchone()[0])
-            if deleted != len(event_ids):
-                raise TransferError("source_event_delete_count_mismatch_pending_preserved")
-            conn.commit()
-            return deleted
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-
     def _finish_purge(self, batch_id, meta, ack_path):
-        self._purge_source_events(meta)
+        """Archive acknowledged spool artifacts; the source database is immutable here."""
         target = self.spool_dir / (batch_id + ".sqlite3")
         manifest_path = self.spool_dir / (batch_id + ".manifest.json")
         if target.exists():
@@ -351,44 +278,7 @@ class TransferManager:
                 continue
 
     def upload_batch(self, batch_id, receiver_url, chunk_size=64 * 1024):
-        parsed = urlsplit(receiver_url)
-        if (
-            parsed.scheme != "http"
-            or parsed.hostname != "100.75.247.95"
-            or parsed.port != 8790
-            or parsed.path != "/v2/events"
-        ):
-            raise TransferError("receiver_endpoint_not_allowlisted")
-        manifest_path = self.spool_dir / (batch_id + ".manifest.json")
-        target = self.spool_dir / (batch_id + ".sqlite3")
-        if not manifest_path.exists() or not target.exists():
-            raise TransferError("pending_batch_missing")
-        meta = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if self.sha(target) != meta["sha256"] or target.stat().st_size != meta["byte_count"]:
-            raise TransferError("local_batch_changed_pending_preserved")
-
-        conn = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=600)
-        try:
-            conn.putrequest("POST", "/v2/events")
-            conn.putheader("Content-Type", "application/octet-stream")
-            conn.putheader("Content-Length", str(meta["byte_count"]))
-            conn.putheader("X-Batch-ID", batch_id)
-            conn.putheader("X-Content-SHA256", meta["sha256"])
-            conn.endheaders()
-            with target.open("rb") as stream:
-                for chunk in iter(lambda: stream.read(chunk_size), b""):
-                    conn.send(chunk)
-            response = conn.getresponse()
-            raw = response.read()
-            if response.status != 200:
-                raise TransferError(f"receiver_rejected_batch_http_{response.status}")
-            try:
-                ack = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                raise TransferError("receiver_ack_invalid_json") from exc
-            self._validate_ack(batch_id, meta, ack)
-            return self.acknowledge_and_purge(batch_id, ack)
-        except (OSError, http.client.HTTPException) as exc:
-            raise TransferError("transfer_incomplete_pending_preserved") from exc
-        finally:
-            conn.close()
+        """Disabled legacy uploader; use the source-retained incremental exporter."""
+        raise TransferError(
+            "legacy_transfer_manager_disabled_use_source_retained_incremental_exporter"
+        )
