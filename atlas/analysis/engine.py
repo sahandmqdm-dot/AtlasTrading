@@ -18,7 +18,7 @@ from atlas.analysis.consensus_independence import (
     audit_consensus,
 )
 from atlas.analysis.decision import DecisionSnapshot, build_decision_snapshot
-from atlas.analysis.decision_history import save_snapshot
+from atlas.analysis.decision_history import save_engine_outputs, save_snapshot
 from atlas.analysis.final_adjudicator import AdjudicatorDecision, adjudicate
 from atlas.market_data.base import OHLCV
 from atlas.safety import SafetyCheck, evaluate_data_quality
@@ -511,6 +511,14 @@ def analyze_candles(
         specialists=results,
         decision=final_decision,
         specialist_execution_ms=execution_ms,
+    )
+    save_engine_outputs(
+        history_id=history_id,
+        analysis_run_id=f"{audit.run_id}:{history_id}",
+        input_sha256=audit.input_sha256,
+        output_sha256=audit.output_sha256,
+        directional_signal=directional_signal,
+        scenarios=scenarios,
     )
     return MarketScan(
         symbol=latest.symbol,

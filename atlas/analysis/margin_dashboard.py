@@ -3,6 +3,7 @@
 This module never writes to Atlas databases and never submits orders. Candle
 eligibility is derived from source lineage; backfill/unknown rows are excluded.
 """
+
 from __future__ import annotations
 
 import json
@@ -29,20 +30,26 @@ def _readonly(path: Path) -> sqlite3.Connection:
     return con
 
 
-def load_margin_view(db_path: Path | str, symbol: str, *, now_s: int | None = None) -> dict[str, Any]:
+def load_margin_view(
+    db_path: Path | str | None, symbol: str, *, now_s: int | None = None
+) -> dict[str, Any]:
     """Load one Nobitex symbol and evaluate it using PIT-eligible rows only."""
     symbol = str(symbol).strip().upper()
+    if db_path is None:
+        return {"status": "UNAVAILABLE", "reason": "DB_PATH_NOT_CONFIGURED", "symbol": symbol}
     if symbol not in DEFAULT_SYMBOLS:
         return {"status": "UNAVAILABLE", "reason": "SYMBOL_NOT_ALLOWLISTED", "symbol": symbol}
-    if db_path is None or not str(db_path).strip():
-        return {"status": "UNAVAILABLE", "reason": "DB_PATH_NOT_CONFIGURED", "symbol": symbol}
     now_s = int(time.time()) if now_s is None else int(now_s)
     now_ms = now_s * 1000
     path = Path(db_path)
     try:
         con = _readonly(path)
     except (OSError, sqlite3.Error) as exc:
-        return {"status": "UNAVAILABLE", "reason": f"DB_OPEN_FAILED:{type(exc).__name__}", "symbol": symbol}
+        return {
+            "status": "UNAVAILABLE",
+            "reason": f"DB_OPEN_FAILED:{type(exc).__name__}",
+            "symbol": symbol,
+        }
 
     try:
         rows = con.execute(
@@ -65,8 +72,10 @@ def load_margin_view(db_path: Path | str, symbol: str, *, now_s: int | None = No
         bars = tuple(
             Bar(
                 ts=int(r["timestamp_s"]),
-                o=Decimal(r["open"]), h=Decimal(r["high"]),
-                l=Decimal(r["low"]), c=Decimal(r["close"]),
+                o=Decimal(r["open"]),
+                h=Decimal(r["high"]),
+                l=Decimal(r["low"]),
+                c=Decimal(r["close"]),
                 v=Decimal(r["volume"]),
             )
             for r in rows
@@ -120,7 +129,11 @@ def load_margin_view(db_path: Path | str, symbol: str, *, now_s: int | None = No
             catalog_meta = {"age_s": None, "fee_status": "UNAVAILABLE"}
 
     except (sqlite3.Error, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
-        return {"status": "UNAVAILABLE", "reason": f"MARKET_DATA_READ_FAILED:{type(exc).__name__}", "symbol": symbol}
+        return {
+            "status": "UNAVAILABLE",
+            "reason": f"MARKET_DATA_READ_FAILED:{type(exc).__name__}",
+            "symbol": symbol,
+        }
     finally:
         con.close()
 
@@ -154,8 +167,12 @@ def load_margin_view(db_path: Path | str, symbol: str, *, now_s: int | None = No
         "paper_capital_irr": str(cfg.paper_capital_irr),
         "risk_pct": str(cfg.risk_pct),
         "risk_budget_irr": str(cfg.risk_budget_irr),
-        "fee_rate_per_side": str(cfg.fee_rate_per_side) if cfg.fee_rate_per_side is not None else "UNAVAILABLE",
-        "position_sizing": "UNAVAILABLE" if cfg.fee_rate_per_side is None else "CHECK_SCENARIO_GATES",
+        "fee_rate_per_side": str(cfg.fee_rate_per_side)
+        if cfg.fee_rate_per_side is not None
+        else "UNAVAILABLE",
+        "position_sizing": "UNAVAILABLE"
+        if cfg.fee_rate_per_side is None
+        else "CHECK_SCENARIO_GATES",
         "risk_authorized": False,
         "action_permitted": False,
         "monitoring_only": True,

@@ -119,6 +119,7 @@ def test_health_is_minimal_and_never_advertises_live_execution(tmp_path: Path) -
         "apex-snapshot-research.v1",
         "futures-universe-catalog.v1",
         "canonical-market-events-read.v1",
+        "canonical-ohlcv-read.v1",
         "market-context.v1",
     ]
     assert payload["dry_run"] is True
@@ -615,13 +616,11 @@ def test_apex_snapshot_analysis_route_fails_closed_without_stable_clock(tmp_path
 def test_apex_snapshot_analysis_route_is_protected_and_never_authorizes_execution(
     tmp_path: Path, monkeypatch
 ) -> None:
-    from test_apex_snapshot_consumer import _envelope
-
+    from test_apex_snapshot_consumer import _envelope, isolate_decision_journal
     import atlas.api.app as api_app
-    from atlas.analysis import engine
 
     monkeypatch.setattr(api_app, "clock_authority_ingestion_gate", _allow_clock_authority_gate)
-    monkeypatch.setattr(engine, "save_snapshot", lambda **kwargs: 4321)
+    isolate_decision_journal(monkeypatch, tmp_path, history_id=4321)
     token = "a" * 40
     app = create_app(api_token=token, data_dir=tmp_path)
     envelope = _envelope(candle_count=30)
@@ -1619,3 +1618,271 @@ def test_order_book_pit_gate_passes_only_with_live_reconstructed_book_and_clock(
     assert payload["last_sequence"] == 101
     assert payload["clock_authority_allowed"] is True
     assert payload["execution_authorized"] is False
+
+def test_ohlcv_read_endpoint_fails_closed_when_no_strong_token_is_configured(monkeypatch, tmp_path: Path):
+    for key in ("ATLAS_OHLCV_READ_TOKEN", "ATLAS_READONLY_TOKEN", "CHARTANALYZER_READONLY_TOKEN", "ATLAS_API_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    app = create_app(api_token="", data_dir=tmp_path)
+    status, payload = request(app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m")
+    assert status == 503
+    assert payload["error_code"] == "OHLCV_AUTH_NOT_CONFIGURED"
+    assert payload["risk_authorized"] is False
+
+
+def test_ohlcv_read_endpoint_requires_dedicated_bearer_auth_and_returns_contract(tmp_path: Path, monkeypatch):
+    import sqlite3
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from atlas.market_data.base import OHLCV
+    from atlas.research.ohlcv_store import OHLCVDatasetStore
+
+    db_path = tmp_path / "atlas_market_data.sqlite3"
+    store = OHLCVDatasetStore(db_path)
+    legacy = OHLCV(
+        datetime(2026, 11, 18, 23, 15, tzinfo=UTC),
+        Decimal("100"), Decimal("110"), Decimal("90"), Decimal("105"),
+        Decimal("12.5"), "BTCUSDT", "15m", "bybit",
+    )
+    assert store.add_candles([legacy]) == 1
+    with sqlite3.connect(db_path) as db:
+        db.execute("""CREATE TABLE market_events(
+            event_id TEXT PRIMARY KEY, venue TEXT, symbol TEXT, market_type TEXT, kind TEXT,
+            exchange_ts_ms INTEGER, received_at TEXT, available_at TEXT, observed_at TEXT,
+            source TEXT, raw_payload_hash TEXT, payload_json TEXT)""")
+        payload = {
+            "schema": "atlas.candle.v1", "interval": "1m",
+            "open_time_ms": 1798402560000, "close_time_ms": 1798402619999,
+            "open": "100.10", "high": "101.20", "low": "99.90", "close": "100.80",
+            "volume_base": "12.345", "turnover_quote": "1244.0", "is_closed": True,
+        }
+        import json
+        db.execute("INSERT INTO market_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (
+            "evt-1", "bybit", "BTCUSDT", "PERPETUAL", "CANDLE", 1798402619999,
+            "2026-12-27T20:17:03+00:00", "2026-12-27T20:17:03+00:00",
+            "2026-12-27T20:16:59+00:00", "bybit.ws.kline", "a" * 64,
+            json.dumps(payload, separators=(",", ":")),
+        ))
+    from starlette.testclient import TestClient
+
+    token = "t" * 40
+    global_token = "g" * 48
+    monkeypatch.setenv("ATLAS_READONLY_TOKEN", token)
+    app = create_app(api_token=global_token, data_dir=tmp_path)
+    denied, _ = request(app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m")
+    assert denied == 401
+    with TestClient(app) as client:
+        unauthenticated = client.get("/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m")
+        assert unauthenticated.status_code == 401
+        assert unauthenticated.headers["www-authenticate"] == "Bearer"
+        assert unauthenticated.headers["cache-control"] == "no-store"
+    global_denied, _ = request(
+        app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m",
+        {"Authorization": "Bearer " + global_token},
+    )
+    assert global_denied == 401
+    status, result = request(
+        app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m",
+        {"Authorization": "Bearer " + token},
+    )
+    assert status == 200
+    assert result["schema"] == "atlas.ohlcv.read.v1"
+    assert result["count"] == 1
+    assert result["candles"][0]["record_id"] == "evt-1"
+    assert result["candles"][0]["open"] == "100.10"
+    assert result["candles"][0]["pit_eligible"] is False
+    assert result["risk_authorized"] is False
+    status, legacy_result = request(
+        app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=15m&market_type=UNKNOWN",
+        {"Authorization": "Bearer " + token},
+    )
+    assert status == 200
+    assert legacy_result["count"] == 1
+    assert legacy_result["candles"][0]["data_origin"] == "LEGACY_OHLCV_STORE"
+    assert legacy_result["candles"][0]["pit_eligible"] is False
+
+
+def test_ohlcv_contract_rejects_invalid_timeframe(tmp_path: Path, monkeypatch):
+    token = "z" * 40
+    monkeypatch.setenv("ATLAS_READONLY_TOKEN", token)
+    status, payload = request(
+        create_app(api_token="g" * 48, data_dir=tmp_path),
+        "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=7x",
+        {"Authorization": "Bearer " + token},
+    )
+    assert status == 422
+    assert payload["status"] == "INVALID_REQUEST"
+
+
+def test_ohlcv_endpoint_reads_partitions_and_surfaces_contract_volume_conflicts(tmp_path: Path, monkeypatch):
+    import json
+    import sqlite3
+    from atlas.research.ohlcv_store import OHLCVDatasetStore
+
+    token = "p" * 40
+    monkeypatch.setenv("ATLAS_READONLY_TOKEN", token)
+    primary = tmp_path / "atlas_market_data.sqlite3"
+    archive = tmp_path / "market_data_archive_001.sqlite3"
+    OHLCVDatasetStore(primary)
+    schema = """CREATE TABLE market_events(
+        event_id TEXT PRIMARY KEY, venue TEXT, symbol TEXT, market_type TEXT, kind TEXT,
+        exchange_ts_ms INTEGER, received_at TEXT, available_at TEXT, observed_at TEXT,
+        source TEXT, raw_payload_hash TEXT, payload_json TEXT)"""
+    for path in (primary, archive):
+        with sqlite3.connect(path) as db:
+            db.execute(schema)
+    open_ms = 1798430400000
+    base_payload = {
+        "schema": "atlas.candle.v1", "interval": "1m",
+        "open_time_ms": open_ms, "close_time_ms": open_ms + 59999,
+        "open": "100.0", "high": "101.0", "low": "99.0", "close": "100.0",
+        "volume_contracts": "2", "turnover_quote": "200", "is_closed": True,
+    }
+    for path, event_id, payload, received in (
+        (primary, "evt-part-1", base_payload, "2026-12-27T20:17:03+00:00"),
+        (archive, "evt-part-2", {**base_payload, "high": "102.0", "close": "101.0", "volume_contracts": "3"}, "2026-12-27T20:17:04+00:00"),
+    ):
+        with sqlite3.connect(path) as db:
+            db.execute("INSERT INTO market_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (
+                event_id, "kucoin", "BTCUSDT", "PERPETUAL", "CANDLE", open_ms + 59999,
+                received, received, "2026-12-27T20:16:59+00:00", "kucoin.ws", None,
+                json.dumps(payload, separators=(",", ":")),
+            ))
+    manifest = {
+        "schema": "atlas_market_data_partition_manifest_v1",
+        "partitions": [
+            {"path": str(primary), "read_only_archive": False},
+            {"path": str(archive), "read_only_archive": True},
+        ],
+    }
+    (tmp_path / "atlas_market_data_partition_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    app = create_app(api_token="g" * 48, data_dir=tmp_path)
+    status, result = request(
+        app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m&venue=kucoin&market_type=PERPETUAL&limit=10",
+        {"Authorization": "Bearer " + token},
+    )
+    assert status == 200
+    assert result["partition_count"] == 2
+    assert result["count"] == 2
+    assert result["status"] == "DEGRADED"
+    assert result["conflicting_identity_groups"] == 1
+    assert all(item["identity_conflict"] for item in result["candles"])
+    assert all(item["volume_unit"] == "CONTRACTS" for item in result["candles"])
+    assert result["candles"][0]["provenance"]["source_event_id_kind"] == "ATLAS_EVENT_ID"
+    assert result["candles"][0]["normalized_payload_hash"]
+    assert result["candles"][0]["provenance"]["raw_payload_hash"] is None
+    assert result["pit_certified"] is False
+    assert result["risk_authorized"] is False
+
+
+def test_ohlcv_contract_degrades_on_missing_raw_hash_and_preserves_unknown_closure(tmp_path: Path, monkeypatch):
+    import hashlib
+    import json
+    import sqlite3
+    from atlas.research.ohlcv_store import OHLCVDatasetStore
+
+    db_path = tmp_path / "atlas_market_data.sqlite3"
+    OHLCVDatasetStore(db_path)
+    payload_json = '{ "close": "100.80", "open_time_ms": 1798402560000, "interval": "1m", "high": "101.20", "low": "99.90", "open": "100.10", "volume_base": "12.345", "turnover_quote": "1244.0" }'
+    with sqlite3.connect(db_path) as db:
+        db.execute("""CREATE TABLE market_events(
+            event_id TEXT PRIMARY KEY, venue TEXT, symbol TEXT, market_type TEXT, kind TEXT,
+            exchange_ts_ms INTEGER, received_at TEXT, available_at TEXT, observed_at TEXT,
+            source TEXT, raw_payload_hash TEXT, payload_json TEXT)""")
+        db.execute("INSERT INTO market_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (
+            "evt-no-raw-hash", "bybit", "BTCUSDT", "PERPETUAL", "CANDLE", 1798402619999,
+            "2026-12-27T20:17:03+00:00", "2026-12-27T20:17:03+00:00",
+            "2026-12-27T20:16:59+00:00", "bybit.rest.public_candles.v1", None, payload_json,
+        ))
+
+    token = "q" * 40
+    monkeypatch.setenv("ATLAS_READONLY_TOKEN", token)
+    status, result = request(
+        create_app(api_token="g" * 48, data_dir=tmp_path),
+        "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m",
+        {"Authorization": "Bearer " + token},
+    )
+    assert status == 200
+    assert result["schema"] == "atlas.ohlcv.read.v1"
+    assert result["status"] == "DEGRADED"
+    assert result["lineage_ineligible_rows"] == 1
+    assert result["unknown_volume_unit_rows"] == 0
+    candle = result["candles"][0]
+    canonical = json.dumps(json.loads(payload_json), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    assert candle["normalized_payload_hash"] == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    assert candle["is_closed"] is None
+    assert candle["provenance"]["raw_payload_hash"] is None
+    assert candle["provenance"]["evidence_status"] == "INELIGIBLE"
+    assert candle["pit_eligible"] is False
+    assert result["pit_certified"] is False
+    assert result["risk_authorized"] is False
+    assert result["execution_authorized"] is False
+
+
+
+def test_ohlcv_clock_verification_requires_clock_authority_evidence(tmp_path: Path, monkeypatch):
+    import json
+    import sqlite3
+    from atlas.research.ohlcv_store import OHLCVDatasetStore
+
+    token = "c" * 40
+    monkeypatch.setenv("ATLAS_READONLY_TOKEN", token)
+    db_path = tmp_path / "atlas_market_data.sqlite3"
+    OHLCVDatasetStore(db_path)
+    schema = """CREATE TABLE market_events(
+        event_id TEXT PRIMARY KEY, venue TEXT, symbol TEXT, market_type TEXT, kind TEXT,
+        exchange_ts_ms INTEGER, received_at TEXT, available_at TEXT, observed_at TEXT,
+        source TEXT, raw_payload_hash TEXT, payload_json TEXT)"""
+    open_ms = 1798430400000
+    base = {
+        "schema": "atlas.candle.v1", "interval": "1m", "open_time_ms": open_ms,
+        "close_time_ms": open_ms + 59999, "open": "100.0", "high": "101.0",
+        "low": "99.0", "close": "100.0", "volume_base": "2.0", "is_closed": True,
+    }
+    rows = [
+        ("evt-clock-claim", {**base, "_timestamp_metadata": {
+            "clock_sync_status": "SYNCED_RECENTLY", "clock_source": "system_clock",
+        }}),
+        ("evt-clock-evidence", {**base, "open_time_ms": open_ms + 60000,
+            "close_time_ms": open_ms + 119999, "_timestamp_metadata": {
+            "clock_sync_status": "SYNCED", "clock_source": "ntp_quorum",
+            "clock_authority_evidence_id": "clock-evidence-20261228T0400Z",
+            "clock_policy_status": "PASS_FOR_LOCAL_TIMESTAMPING",
+        }}),
+    ]
+    with sqlite3.connect(db_path) as db:
+        db.execute(schema)
+        for event_id, payload in rows:
+            db.execute("INSERT INTO market_events VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (
+                event_id, "bitget", "BTCUSDT", "PERPETUAL", "CANDLE", payload["close_time_ms"],
+                "2026-12-28T04:00:02+00:00", "2026-12-28T04:00:02+00:00",
+                "2026-12-28T04:00:00+00:00", "bitget.rest.public_candles.v1", "a" * 64,
+                json.dumps(payload, separators=(",", ":")),
+            ))
+
+    app = create_app(api_token="g" * 48, data_dir=tmp_path)
+    status, claimed = request(
+        app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m&venue=bitget&from=2026-12-28T04:00:00Z&to=2026-12-28T04:01:00Z&limit=1",
+        {"Authorization": "Bearer " + token},
+    )
+    assert status == 200
+    assert claimed["clock_unverified_rows"] == 1
+    assert claimed["clock_verified_rows"] == 0
+    assert claimed["clock_authority_status"] == "UNVERIFIED"
+    assert claimed["candles"][0]["clock_verification"]["status"] == "UNVERIFIED"
+    assert claimed["candles"][0]["clock_verification"]["verified_for_local_timestamping"] is False
+    assert claimed["lineage_ineligible_rows"] == 1
+    assert claimed["candles"][0]["pit_eligible"] is False
+
+    status, evidenced = request(
+        app, "/api/v1/market-data/ohlcv?symbol=BTCUSDT&timeframe=1m&venue=bitget&from=2026-12-28T04:01:00Z&to=2026-12-28T04:02:00Z&limit=1",
+        {"Authorization": "Bearer " + token},
+    )
+    assert status == 200
+    # A caller-supplied evidence ID and policy strings are not proof of journal integrity.
+    assert evidenced["clock_unverified_rows"] == 1
+    assert evidenced["clock_verified_rows"] == 0
+    assert evidenced["clock_authority_status"] == "UNVERIFIED"
+    assert evidenced["candles"][0]["clock_verification"]["status"] == "UNVERIFIED"
+    assert evidenced["lineage_ineligible_rows"] == 1
+    assert evidenced["candles"][0]["provenance"]["evidence_status"] == "INELIGIBLE"
+    assert evidenced["candles"][0]["pit_eligible"] is False

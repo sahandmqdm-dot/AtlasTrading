@@ -42,6 +42,20 @@ class OKXTransientMarketDataError(OKXMarketDataError):
     """Raised for retryable upstream transport failures and temporary server errors."""
 
 
+class _ReceivedPayload(dict):
+    __slots__ = ("received_at", "raw_body")
+
+    def __init__(self, payload, received_at, raw_body):
+        super().__init__(payload)
+        self.received_at = received_at
+        self.raw_body = raw_body
+
+
+def _response_received_at(payload: dict) -> datetime:
+    value = getattr(payload, "received_at", None)
+    return value if isinstance(value, datetime) else datetime.now(UTC)
+
+
 class OKXMarketDataProvider(MarketDataProvider):
     """Public, read-only USDT linear-swap candles. No credentials or order methods."""
 
@@ -73,7 +87,11 @@ class OKXMarketDataProvider(MarketDataProvider):
         )
         try:
             with urlopen(request, timeout=self.timeout_seconds) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+                raw_body = response.read(8 * 1024 * 1024 + 1)
+                received_at = datetime.now(UTC)
+                if len(raw_body) > 8 * 1024 * 1024:
+                    raise OKXMarketDataError("OKX response exceeded 8 MiB safety limit")
+                payload = json.loads(raw_body.decode("utf-8"))
         except HTTPError as exc:
             # A Cloudflare 403 is an access-policy/challenge response, not a
             # transient timeout. Do not hide it behind a generic transport error.
@@ -123,7 +141,7 @@ class OKXMarketDataProvider(MarketDataProvider):
                 else "invalid response"
             )
             raise OKXMarketDataError(f"OKX API error {code}: {message}")
-        return payload
+        return _ReceivedPayload(payload, received_at, raw_body)
 
     def health(self) -> dict[str, str]:
         try:
@@ -527,7 +545,7 @@ class OKXMarketDataProvider(MarketDataProvider):
             endpoint,
             {"instType": "SWAP", "tdMode": td_mode, "instFamily": family},
         )
-        received_at = datetime.now(UTC)
+        received_at = _response_received_at(payload)
         rows = payload.get("data")
         if not isinstance(rows, list) or not rows or len(rows) > 500:
             raise OKXMarketDataError("OKX returned no position tiers or exceeded the tier limit")
@@ -585,7 +603,7 @@ class OKXMarketDataProvider(MarketDataProvider):
         payload = self._get_json(
             endpoint, {"instType": "SWAP", "instId": inst_id}
         )
-        received_at = datetime.now(UTC)
+        received_at = _response_received_at(payload)
         rows = payload.get("data")
         if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
             raise OKXMarketDataError("OKX contract specification is missing or ambiguous")
@@ -671,11 +689,11 @@ class OKXMarketDataProvider(MarketDataProvider):
         instrument_id = self._instrument_id(symbol)
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
             raise ValueError("limit must be between 1 and 500")
-        received_at = datetime.now(UTC)
         payload = self._get_json(
             "/api/v5/market/trades",
             {"instId": instrument_id, "limit": str(limit)},
         )
+        received_at = _response_received_at(payload)
         rows = payload.get("data")
         if not isinstance(rows, list) or not rows:
             raise OKXMarketDataError("OKX recent trades response is empty or malformed")
@@ -740,12 +758,13 @@ class OKXMarketDataProvider(MarketDataProvider):
                     else "/api/v5/market/candles"
                 )
                 payload = self._get_json(endpoint, params)
-                page_received_at = datetime.now(UTC)
-                page_hash = hashlib.sha256(
-                    json.dumps(
-                        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-                    ).encode("utf-8")
-                ).hexdigest()
+                page_received_at = _response_received_at(payload)
+                page_raw_body = getattr(payload, "raw_body", None)
+                page_hash = (
+                    hashlib.sha256(page_raw_body).hexdigest()
+                    if isinstance(page_raw_body, bytes)
+                    else hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+                )
                 rows = payload.get("data")
                 if not isinstance(rows, list):
                     raise OKXMarketDataError("OKX candle response is missing data")
@@ -792,6 +811,8 @@ class OKXMarketDataProvider(MarketDataProvider):
                         processed_at=datetime.now(UTC),
                         timestamp_precision="ms",
                         raw_payload_hash=page_hash,
+                        raw_payload=page_raw_body if isinstance(page_raw_body, bytes) else None,
+                        source_endpoint=endpoint,
                         timestamp_semantics="CANDLE_OPEN_TIME",
                         source_clock="OKX_CANDLE_OPEN_TIME",
                     )

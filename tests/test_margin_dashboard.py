@@ -37,19 +37,41 @@ def _db(path, *, now_s=2_000_000_000, catalog_age_s=3 * 86400, book_age_s=10):
         close_ms = (ts + 900) * 1000
         con.execute(
             "INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-            ("nobitex", "BTCIRT", "15", ts, str(px), str(px + 20), str(px - 20),
-             str(px + 10), "12", close_ms, close_ms),
+            (
+                "nobitex",
+                "BTCIRT",
+                "15",
+                ts,
+                str(px),
+                str(px + 20),
+                str(px - 20),
+                str(px + 10),
+                "12",
+                close_ms,
+                close_ms,
+            ),
         )
         con.execute(
             "INSERT INTO candle_source_lineage VALUES (?,?,?,?,?,?,?,?,?)",
-            ("nobitex", "BTCIRT", "15", ts, f"row-{i}", "LIVE_RESPONSE",
-             close_ms, close_ms, f"{i:064x}"),
+            (
+                "nobitex",
+                "BTCIRT",
+                "15",
+                ts,
+                f"row-{i}",
+                "LIVE_RESPONSE",
+                close_ms,
+                close_ms,
+                f"{i:064x}",
+            ),
         )
     received = (now_s - book_age_s) * 1000
-    payload = json.dumps({
-        "bids": [["108900", "10"], ["108800", "20"]],
-        "asks": [["109100", "10"], ["109200", "20"]],
-    })
+    payload = json.dumps(
+        {
+            "bids": [["108900", "10"], ["108800", "20"]],
+            "asks": [["109100", "10"], ["109200", "20"]],
+        }
+    )
     con.execute(
         "INSERT INTO orderbook_snapshots VALUES (1,'nobitex','BTCIRT',?,?,?,?,?,?,?,?,?)",
         (received, received, "108900", "10", "109100", "10", "109000", payload, received),
@@ -92,13 +114,33 @@ def test_backfill_and_early_observation_are_excluded_from_pit(tmp_path):
     px = 20000
     con.execute(
         "INSERT INTO candles VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        ("nobitex", "BTCIRT", "15", ts, str(px), str(px + 20), str(px - 20),
-         str(px + 10), "12", now_s * 1000, now_s * 1000),
+        (
+            "nobitex",
+            "BTCIRT",
+            "15",
+            ts,
+            str(px),
+            str(px + 20),
+            str(px - 20),
+            str(px + 10),
+            "12",
+            now_s * 1000,
+            now_s * 1000,
+        ),
     )
     con.execute(
         "INSERT INTO candle_source_lineage VALUES (?,?,?,?,?,?,?,?,?)",
-        ("nobitex", "BTCIRT", "15", ts, "backfill", "BACKFILL",
-         now_s * 1000, now_s * 1000, "f" * 64),
+        (
+            "nobitex",
+            "BTCIRT",
+            "15",
+            ts,
+            "backfill",
+            "BACKFILL",
+            now_s * 1000,
+            now_s * 1000,
+            "f" * 64,
+        ),
     )
     con.commit()
     con.close()
@@ -113,12 +155,10 @@ def test_missing_market_schema_fails_closed(tmp_path):
     assert result["status"] == "UNAVAILABLE"
     assert result["reason"].startswith("MARKET_DATA_READ_FAILED:")
 
-
 def test_unconfigured_database_path_fails_closed():
     result = load_margin_view(None, "BTCIRT")
     assert result["status"] == "UNAVAILABLE"
     assert result["reason"] == "DB_PATH_NOT_CONFIGURED"
-
 
 def test_margin_universe_contains_six_nobitex_irt_pairs():
     from atlas.analysis.margin_dashboard import DEFAULT_SYMBOLS

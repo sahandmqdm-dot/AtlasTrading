@@ -1,4 +1,5 @@
 """Typed, validated clock source metadata and observations."""
+
 from __future__ import annotations
 
 import math
@@ -18,9 +19,16 @@ class ClockSource:
     independence_verified: bool = False
 
     def __post_init__(self) -> None:
-        if not all(isinstance(v, str) and v.strip() for v in (
-            self.source_id, self.protocol, self.endpoint, self.independence_group, self.trust_class
-        )):
+        if not all(
+            isinstance(v, str) and v.strip()
+            for v in (
+                self.source_id,
+                self.protocol,
+                self.endpoint,
+                self.independence_group,
+                self.trust_class,
+            )
+        ):
             raise ValueError("clock source identity fields must be non-empty")
         if self.protocol not in {"NTP", "HTTPS", "EXCHANGE"}:
             raise ValueError("unsupported clock source protocol")
@@ -43,11 +51,20 @@ class ClockObservation:
     independence_verified: bool = False
     sample_count: int = 1
     sample_spread_ms: float = 0.0
+    received_at: str | None = None
+    available_at: str | None = None
 
     def __post_init__(self) -> None:
-        if not all(isinstance(v, str) and v.strip() for v in (
-            self.source_id, self.protocol, self.independence_group, self.observed_at, self.status
-        )):
+        if not all(
+            isinstance(v, str) and v.strip()
+            for v in (
+                self.source_id,
+                self.protocol,
+                self.independence_group,
+                self.observed_at,
+                self.status,
+            )
+        ):
             raise ValueError("observation identity and time fields are required")
         try:
             stamp = datetime.fromisoformat(self.observed_at.replace("Z", "+00:00"))
@@ -55,8 +72,23 @@ class ClockObservation:
             raise ValueError("observed_at must be ISO-8601") from exc
         if stamp.tzinfo is None or stamp.utcoffset() is None:
             raise ValueError("observed_at must be timezone-aware")
+        for field_name in ("received_at", "available_at"):
+            value = getattr(self, field_name)
+            if value is None:
+                continue
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty ISO-8601 timestamp")
+            try:
+                field_stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            except ValueError as exc:
+                raise ValueError(f"{field_name} must be ISO-8601") from exc
+            if field_stamp.tzinfo is None or field_stamp.utcoffset() is None:
+                raise ValueError(f"{field_name} must be timezone-aware")
         for value in (
-            self.offset_ms, self.round_trip_ms, self.uncertainty_ms, self.sample_spread_ms
+            self.offset_ms,
+            self.round_trip_ms,
+            self.uncertainty_ms,
+            self.sample_spread_ms,
         ):
             if isinstance(value, bool) or not math.isfinite(float(value)):
                 raise ValueError("clock metrics must be finite numbers")
@@ -75,7 +107,10 @@ class ClockObservation:
 
     def as_record(self) -> dict:
         record = asdict(self)
-        record["observed_at"] = datetime.fromisoformat(
-            self.observed_at.replace("Z", "+00:00")
-        ).astimezone(UTC).isoformat()
+        for field_name in ("observed_at", "received_at", "available_at"):
+            value = getattr(self, field_name)
+            if value is not None:
+                record[field_name] = (
+                    datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC).isoformat()
+                )
         return record

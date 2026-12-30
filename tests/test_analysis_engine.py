@@ -21,7 +21,10 @@ def isolate_decision_journal(tmp_path, monkeypatch):
             database=tmp_path / "decision_history.sqlite3",
         )
 
+    # Engine-output persistence is tested independently against a temp journal.
+    # Keep unit tests isolated even when they stub save_snapshot with synthetic IDs.
     monkeypatch.setattr(engine, "save_snapshot", save_to_test_journal)
+    monkeypatch.setattr(engine, "save_engine_outputs", lambda **_kwargs: None)
 
 
 def _candles(*, source: str = "okx", count: int = 80) -> list[OHLCV]:

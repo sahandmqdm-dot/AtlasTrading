@@ -47,6 +47,13 @@ class OHLCV:
     source_price_unit: str | None = None
     # Explicit, auditable conversion applied at the adapter boundary.
     normalization: str | None = None
+    raw_payload: bytes | None = None
+    source_endpoint: str | None = None
+    observed_at: datetime | None = None
+    available_at: datetime | None = None
+    source_timestamp_kind: str | None = None
+    source_event_id_kind: str | None = None
+    volume_unit: str | None = None
 
 
 class MarketDataProvider(ABC):

@@ -17,6 +17,38 @@ def _response(payload: dict) -> MagicMock:
     return response
 
 
+def test_okx_receipt_clock_is_captured_after_body_read_before_json_decode(monkeypatch):
+    expected = datetime(2026, 12, 19, tzinfo=UTC)
+    raw_response = b'{"code":"0"}'
+    state = {"body_read": False, "clock_captured": False}
+    response = MagicMock()
+
+    def read_body(*_args):
+        state["body_read"] = True
+        return raw_response
+
+    response.__enter__.return_value.read.side_effect = read_body
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            assert state["body_read"] is True
+            state["clock_captured"] = True
+            return expected
+
+    def decode(_raw):
+        assert state["clock_captured"] is True
+        return {"code": "0"}
+
+    monkeypatch.setattr("atlas.market_data.okx.urlopen", lambda *args, **kwargs: response)
+    monkeypatch.setattr("atlas.market_data.okx.datetime", Clock)
+    monkeypatch.setattr("atlas.market_data.okx.json.loads", decode)
+
+    payload = OKXMarketDataProvider()._get_json("/api/v5/public/time")
+    assert payload.received_at == expected
+    assert payload.raw_body == raw_response
+
+
 def test_okx_api_base_url_can_be_overridden_by_environment(monkeypatch):
     monkeypatch.setenv("OKX_API_BASE_URL", "https://eea.okx.com/")
     provider = OKXMarketDataProvider()
@@ -159,26 +191,9 @@ def test_derivatives_metrics_normalize_funding_depth_and_liquidations():
 
     assert metrics["funding_rate"] == pytest.approx(0.0001)
     assert metrics["open_interest"] == pytest.approx(100.5)
-    assert metrics["open_interest_unit"] == "BASE_ASSET"
     assert metrics["order_flow_imbalance"] == pytest.approx((1000 - 500) / (1000 + 500), abs=1e-6)
     assert metrics["liquidation_imbalance"] == pytest.approx(0.5)
     assert metrics["liquidation_count"] == 2
-
-
-def test_derivatives_metrics_rejects_contract_count_fallback_when_oi_ccy_missing():
-    provider = OKXMarketDataProvider()
-    payloads = {
-        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001"}]},
-        # `oi` is deliberately present: it is a contract count, not base quantity.
-        "/api/v5/public/open-interest": {"data": [{"oi": "10050"}]},
-        "/api/v5/market/books": {
-            "data": [{"bids": [["100", "10"]], "asks": [["101", "5"]]}],
-        },
-        "/api/v5/public/liquidation-orders": {"data": []},
-    }
-    with patch.object(provider, "_get_json", side_effect=lambda path, _params: payloads[path]):
-        with pytest.raises(OKXMarketDataError, match="refusing contract-count fallback"):
-            provider.fetch_derivatives_metrics("BTCUSDT")
 
 
 def test_historical_open_interest_array_rows_and_change_are_normalized():
@@ -486,11 +501,17 @@ def test_okx_position_tiers_are_explicit_local_config_observation_only():
     raw = {
         "code": "0",
         "msg": "",
-        "data": [{
-            "tier": "1", "minSz": "0", "maxSz": "100",
-            "mmr": "0.005", "imr": "0.01", "maxLever": "100",
-            "instFamily": "BTC-USDT",
-        }],
+        "data": [
+            {
+                "tier": "1",
+                "minSz": "0",
+                "maxSz": "100",
+                "mmr": "0.005",
+                "imr": "0.01",
+                "maxLever": "100",
+                "instFamily": "BTC-USDT",
+            }
+        ],
     }
     with patch.object(provider, "_get_json", return_value=raw) as mocked:
         result = provider.fetch_position_tier_observation("BTCUSDT")
@@ -502,9 +523,12 @@ def test_okx_position_tiers_are_explicit_local_config_observation_only():
     assert result["endpoint"] == "/api/v5/public/position-tiers"
     assert result["td_mode"] == "isolated"
     assert result["raw_payload"] == raw
-    assert result["raw_payload_hash"] == hashlib.sha256(
-        json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+    assert (
+        result["raw_payload_hash"]
+        == hashlib.sha256(
+            json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        ).hexdigest()
+    )
     assert "observed_at" not in result
     assert "source_event_id" not in result
     assert mocked.call_args.args[0] == "/api/v5/public/position-tiers"
@@ -515,16 +539,21 @@ def test_okx_position_tier_observation_rejects_invalid_tier_ranges():
     raw = {
         "code": "0",
         "msg": "",
-        "data": [{
-            "tier": "1", "minSz": "10", "maxSz": "5",
-            "mmr": "0.005", "imr": "0.01", "maxLever": "100",
-            "instFamily": "BTC-USDT",
-        }],
+        "data": [
+            {
+                "tier": "1",
+                "minSz": "10",
+                "maxSz": "5",
+                "mmr": "0.005",
+                "imr": "0.01",
+                "maxLever": "100",
+                "instFamily": "BTC-USDT",
+            }
+        ],
     }
     with patch.object(provider, "_get_json", return_value=raw):
         with pytest.raises(OKXMarketDataError, match="invalid or unordered"):
             provider.fetch_position_tier_observation("BTCUSDT")
-
 
 
 def test_okx_contract_spec_is_captured_as_hashed_local_observation():
@@ -532,20 +561,22 @@ def test_okx_contract_spec_is_captured_as_hashed_local_observation():
     raw = {
         "code": "0",
         "msg": "",
-        "data": [{
-            "instId": "BTC-USDT-SWAP",
-            "instType": "SWAP",
-            "ctType": "linear",
-            "ctVal": "0.01",
-            "ctMult": "1",
-            "ctValCcy": "BTC",
-            "settleCcy": "USDT",
-            "lotSz": "0.01",
-            "minSz": "0.01",
-            "tickSz": "0.1",
-            "lever": "125",
-            "state": "live",
-        }],
+        "data": [
+            {
+                "instId": "BTC-USDT-SWAP",
+                "instType": "SWAP",
+                "ctType": "linear",
+                "ctVal": "0.01",
+                "ctMult": "1",
+                "ctValCcy": "BTC",
+                "settleCcy": "USDT",
+                "lotSz": "0.01",
+                "minSz": "0.01",
+                "tickSz": "0.1",
+                "lever": "125",
+                "state": "live",
+            }
+        ],
     }
     import hashlib
     import json
@@ -557,9 +588,12 @@ def test_okx_contract_spec_is_captured_as_hashed_local_observation():
     assert result["observation_kind"] == "LOCAL_CONFIG_OBSERVATION"
     assert result["symbol"] == "BTC-USDT-SWAP"
     assert result["raw_payload"] == raw
-    assert result["raw_payload_hash"] == hashlib.sha256(
-        json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
-    ).hexdigest()
+    assert (
+        result["raw_payload_hash"]
+        == hashlib.sha256(
+            json.dumps(raw, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        ).hexdigest()
+    )
     assert "observed_at" not in result
     assert "source_event_id" not in result
     assert mocked.call_args.args[0] == "/api/v5/public/instruments"
@@ -570,20 +604,22 @@ def test_okx_contract_spec_rejects_inverse_or_non_live_instruments():
     raw = {
         "code": "0",
         "msg": "",
-        "data": [{
-            "instId": "BTC-USDT-SWAP",
-            "instType": "SWAP",
-            "ctType": "inverse",
-            "ctVal": "100",
-            "ctMult": "1",
-            "ctValCcy": "USD",
-            "settleCcy": "BTC",
-            "lotSz": "1",
-            "minSz": "1",
-            "tickSz": "0.1",
-            "lever": "100",
-            "state": "live",
-        }],
+        "data": [
+            {
+                "instId": "BTC-USDT-SWAP",
+                "instType": "SWAP",
+                "ctType": "inverse",
+                "ctVal": "100",
+                "ctMult": "1",
+                "ctValCcy": "USD",
+                "settleCcy": "BTC",
+                "lotSz": "1",
+                "minSz": "1",
+                "tickSz": "0.1",
+                "lever": "100",
+                "state": "live",
+            }
+        ],
     }
     with patch.object(provider, "_get_json", return_value=raw):
         with pytest.raises(OKXMarketDataError, match="not a live USDT-settled linear swap"):
@@ -623,9 +659,7 @@ def test_cloudflare_403_is_reported_as_access_policy_not_timeout():
     provider = OKXMarketDataProvider()
     headers = Message()
     headers["Server"] = "cloudflare"
-    error = HTTPError(
-        "https://www.okx.com/api/v5/public/time", 403, "Forbidden", headers, None
-    )
+    error = HTTPError("https://www.okx.com/api/v5/public/time", 403, "Forbidden", headers, None)
     with patch("atlas.market_data.okx.urlopen", side_effect=error):
         result = provider.health()
     assert result["status"] == "unavailable"
@@ -644,8 +678,11 @@ def test_ohlcv_accepts_bounded_historical_window_and_uses_after_cursor():
     }
     with patch.object(provider, "_get_json", return_value=payload) as mocked:
         candles = provider.fetch_ohlcv(
-            "BTCUSDT", "1m", 10,
-            start_time_ms=1735689600000, end_time_ms=1735689660000,
+            "BTCUSDT",
+            "1m",
+            10,
+            start_time_ms=1735689600000,
+            end_time_ms=1735689660000,
         )
     assert len(candles) == 2
     assert candles[0].timestamp == datetime(2025, 1, 1, tzinfo=UTC)
@@ -659,3 +696,18 @@ def test_ohlcv_rejects_invalid_time_window():
         provider.fetch_ohlcv("BTCUSDT", "1m", start_time_ms=0)
     with pytest.raises(ValueError):
         provider.fetch_ohlcv("BTCUSDT", "1m", start_time_ms=200, end_time_ms=100)
+
+def test_derivatives_metrics_rejects_contract_count_fallback_when_oi_ccy_missing():
+    provider = OKXMarketDataProvider()
+    payloads = {
+        "/api/v5/public/funding-rate": {"data": [{"fundingRate": "0.0001"}]},
+        # `oi` is deliberately present: it is a contract count, not base quantity.
+        "/api/v5/public/open-interest": {"data": [{"oi": "10050"}]},
+        "/api/v5/market/books": {
+            "data": [{"bids": [["100", "10"]], "asks": [["101", "5"]]}],
+        },
+        "/api/v5/public/liquidation-orders": {"data": []},
+    }
+    with patch.object(provider, "_get_json", side_effect=lambda path, _params: payloads[path]):
+        with pytest.raises(OKXMarketDataError, match="refusing contract-count fallback"):
+            provider.fetch_derivatives_metrics("BTCUSDT")

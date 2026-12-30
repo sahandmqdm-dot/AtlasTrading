@@ -1,4 +1,5 @@
 """Fail-closed time policy. Clock health never grants PIT or order permissions."""
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -47,10 +48,10 @@ def evaluate_clock_policy(observations, windows_time, *, now=None) -> dict:
     maximum_sync_age_seconds = 300
     try:
         poll_interval = float(windows_time.get("poll_interval_seconds") or 0)
-        # W32Time can report exponential poll intervals up to 4096 seconds.
-        # Accept the reported interval but retain the strict 30-minute hard cap;
-        # never scale the gate beyond 1800 seconds.
-        if 0 < poll_interval <= 7200:
+        # W32Time reports exponential intervals; some hosts report 8192 seconds.
+        # Accept plausible reported values, while the effective freshness window
+        # remains hard-capped at 1800 seconds regardless of the host setting.
+        if 0 < poll_interval <= 86400:
             maximum_sync_age_seconds = min(1800, max(300, poll_interval * 2))
     except (TypeError, ValueError):
         pass
@@ -71,22 +72,23 @@ def evaluate_clock_policy(observations, windows_time, *, now=None) -> dict:
     if consensus["status"] != "CONSENSUS":
         reasons.append("INDEPENDENT_CLOCK_QUORUM_MISSING")
     else:
-        accepted = [item for item in observations
-                    if item.source_id in consensus["accepted_sources"]]
-        if not any(item.protocol == "NTP" and item.stratum is not None
-                   and 1 <= item.stratum <= 4 for item in accepted):
+        accepted = [
+            item for item in observations if item.source_id in consensus["accepted_sources"]
+        ]
+        if not any(
+            item.protocol == "NTP" and item.stratum is not None and 1 <= item.stratum <= 4
+            for item in accepted
+        ):
             reasons.append("VALIDATED_NTP_EVIDENCE_MISSING")
         if abs(consensus["offset_ms"]) > 100:
             reasons.append("CLOCK_OFFSET_OUT_OF_TOLERANCE")
         if consensus["uncertainty_ms"] > 100:
             reasons.append("CLOCK_UNCERTAINTY_TOO_HIGH")
-        repeated_samples = [
-            item for item in accepted
-            if getattr(item, "sample_count", 1) > 1
-        ]
-        if repeated_samples and max(
-            getattr(item, "sample_spread_ms", 0.0) for item in repeated_samples
-        ) > 100:
+        repeated_samples = [item for item in accepted if getattr(item, "sample_count", 1) > 1]
+        if (
+            repeated_samples
+            and max(getattr(item, "sample_spread_ms", 0.0) for item in repeated_samples) > 100
+        ):
             reasons.append("NTP_SAMPLE_SPREAD_TOO_HIGH")
     passed = not reasons
     return {
@@ -103,6 +105,8 @@ def evaluate_clock_policy(observations, windows_time, *, now=None) -> dict:
         "consensus": consensus,
         "windows_sync_age_seconds": round(sync_age, 3) if sync_age is not None else None,
         "windows_sync_max_age_seconds": round(maximum_sync_age_seconds, 3),
-        "pit_certified": False, "pit_gate_passed": False, "execution_authorized": False,
+        "pit_certified": False,
+        "pit_gate_passed": False,
+        "execution_authorized": False,
         "live_trading_enabled": False,
     }

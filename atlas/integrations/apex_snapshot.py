@@ -20,6 +20,9 @@ from atlas.market_data.snapshot import FieldProvenance
 SHARED_SCHEMA = "apex.shared-market.v1"
 KEY_PATTERN = re.compile(r"^(?P<base>[A-Za-z_][A-Za-z0-9_]*)(?:\[\d+\])?$")
 _ALLOWED_PRECISIONS = {"s", "ms", "us", "ns"}
+ACTIVE_FUTURES_SYMBOLS = frozenset(
+    {"BTCUSDT", "ETHUSDT", "ZECUSDT", "SOLUSDT", "XRPUSDT", "NEARUSDT"}
+)
 
 
 class APEXSnapshotError(ValueError):
@@ -98,6 +101,11 @@ def consume_apex_snapshot(envelope: Mapping[str, Any]) -> AtlasSharedSnapshot:
         raise APEXSnapshotError("snapshot identity or scope is incomplete")
     if schema_version != SHARED_SCHEMA or domain != "CRYPTO_FUTURES":
         raise APEXSnapshotError("unsupported shared snapshot schema or domain")
+    normalized_symbol = symbol.strip().upper()
+    if normalized_symbol.endswith("-USDT-SWAP"):
+        normalized_symbol = normalized_symbol[:-10] + "USDT"
+    if normalized_symbol not in ACTIVE_FUTURES_SYMBOLS:
+        raise APEXSnapshotError("symbol is outside the active Atlas futures universe")
     if not isinstance(payload_json, str) or len(payload_json) > 12_000_000:
         raise APEXSnapshotError("payload_json is missing or exceeds size limit")
     if not isinstance(raw_inputs, list) or len(raw_inputs) > 20_100:
@@ -307,7 +315,11 @@ def consume_apex_snapshot(envelope: Mapping[str, Any]) -> AtlasSharedSnapshot:
             received_at=_time(item["received_at"], f"{key}.received_at"),
             timestamp_precision=item["timestamp_precision"],
             raw_payload_hash=item["raw_payload_hash"],
-            source_timestamp_kind=None,
+            source_timestamp_kind=(
+                item.get("source_timestamp_kind")
+                if isinstance(item.get("source_timestamp_kind"), str)
+                else None
+            ),
         ))
 
     for context_key in ("contract_spec", "order_book"):
@@ -320,7 +332,12 @@ def consume_apex_snapshot(envelope: Mapping[str, Any]) -> AtlasSharedSnapshot:
                 available_at=_time(item["available_at"], f"{context_key}.available_at"),
                 received_at=_time(item["received_at"], f"{context_key}.received_at"),
                 timestamp_precision=item["timestamp_precision"],
-                raw_payload_hash=item["raw_payload_hash"], source_timestamp_kind=None,
+                raw_payload_hash=item["raw_payload_hash"],
+                source_timestamp_kind=(
+                    item.get("source_timestamp_kind")
+                    if isinstance(item.get("source_timestamp_kind"), str)
+                    else None
+                ),
             ))
     candles: list[OHLCV] = []
     for index, item in enumerate(raw_candles):
@@ -349,8 +366,20 @@ def consume_apex_snapshot(envelope: Mapping[str, Any]) -> AtlasSharedSnapshot:
             symbol=symbol, timeframe=timeframe, source=provider,
             source_event_id=row_evidence["source_event_id"],
             received_at=_time(row_evidence["received_at"], f"candles[{index}].received_at"),
+            observed_at=_time(row_evidence["observed_at"], f"candles[{index}].observed_at"),
+            available_at=_time(row_evidence["available_at"], f"candles[{index}].available_at"),
             timestamp_precision=row_evidence["timestamp_precision"],
             raw_payload_hash=row_evidence["raw_payload_hash"],
+            source_timestamp_kind=(
+                row_evidence.get("source_timestamp_kind")
+                if isinstance(row_evidence.get("source_timestamp_kind"), str)
+                else None
+            ),
+            source_event_id_kind=(
+                row_evidence.get("source_event_id_kind")
+                if isinstance(row_evidence.get("source_event_id_kind"), str)
+                else None
+            ),
         ))
 
     payload_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()

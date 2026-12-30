@@ -28,6 +28,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from atlas.agents.orchestrator import WEIGHTS
+from atlas.api.ohlcv_routes import market_data_ohlcv
 from atlas.api.platform_health import platform_health
 from atlas.config import settings
 
@@ -199,6 +200,7 @@ async def health(request: Request) -> JSONResponse:
                 "apex-snapshot-research.v1",
                 "futures-universe-catalog.v1",
                 "canonical-market-events-read.v1",
+                "canonical-ohlcv-read.v1",
                 "market-context.v1",
             ],
             "runtime": "windows-or-cross-platform",
@@ -1595,6 +1597,7 @@ def create_app(*, api_token: str | None = None, data_dir: str | Path | None = No
             Route("/api/v1/replay/events", replay_events, methods=["GET"]),
             Route("/api/v1/market-data/futures-universe", futures_universe_catalog, methods=["GET"]),
             Route("/api/v1/market-data/events", market_data_events, methods=["GET"]),
+            Route("/api/v1/market-data/ohlcv", market_data_ohlcv, methods=["GET"]),
             Route("/api/v1/research/apex-snapshot/collect", collect_apex_snapshot, methods=["GET"]),
             Route(
                 "/api/v1/research/apex-snapshot/analyze",
