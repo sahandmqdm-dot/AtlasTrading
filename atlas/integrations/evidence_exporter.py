@@ -110,6 +110,7 @@ def _payload(
         "index_price": _decimal(snapshot.index_price, "index_price"),
         "funding_rate": _decimal(snapshot.funding_rate, "funding_rate"),
         "open_interest": _decimal(snapshot.open_interest, "open_interest"),
+        "open_interest_unit": snapshot.open_interest_unit,
         "candles": candles,
         "risk_tiers": tiers,
     }
@@ -134,6 +135,10 @@ def export_futures_snapshot(
     """Create deterministic content-addressed export; fail closed on missing lineage."""
     if not engine_id.strip() or not engine_version.strip():
         raise EvidenceExportError("engine_id and engine_version are required")
+    if snapshot.open_interest_unit != "BASE_ASSET":
+        raise EvidenceExportError(
+            "open_interest_unit must be explicitly BASE_ASSET for canonical export"
+        )
     if not timeframe.strip() or not snapshot.symbol.strip() or not snapshot.provider.strip():
         raise EvidenceExportError("provider, symbol and timeframe are required")
 

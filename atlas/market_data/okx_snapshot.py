@@ -238,9 +238,14 @@ class OKXSnapshotAssembler:
             # upcoming settlement. Historical fundingTime is a settlement clock,
             # not the observation timestamp for a current PIT sample.
             funding_rate = _decimal(funding_row["fundingRate"], "funding_rate")
-            open_interest = _decimal(
-                interest_row.get("oiCcy", interest_row.get("oi")), "open_interest"
-            )
+            # OKX `oiCcy` is base-coin quantity; `oi` is contract count.
+            # Never substitute a contract count into the canonical base-asset field.
+            oi_ccy = interest_row.get("oiCcy")
+            if oi_ccy in (None, ""):
+                raise OKXSnapshotAssemblyError(
+                    "OKX base-asset open interest is unavailable; refusing contract-count fallback"
+                )
+            open_interest = _decimal(oi_ccy, "open_interest")
             if open_interest < 0:
                 raise ValueError("open interest cannot be negative")
             mark_observed = _time_ms(mark_row["ts"], "mark_price")
@@ -325,6 +330,7 @@ class OKXSnapshotAssembler:
             index_price=index_price,
             funding_rate=funding_rate,
             open_interest=open_interest,
+            open_interest_unit="BASE_ASSET",
             risk_tiers=(),
             field_provenance=tuple(field_provenance),
         )
