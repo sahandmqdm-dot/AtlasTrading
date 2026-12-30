@@ -433,8 +433,6 @@ def test_futures_universe_catalog_is_protected_and_read_only(monkeypatch, tmp_pa
     assert status == 200
     assert payload["schema"] == "atlas.futures-universe-catalog.v1"
     assert payload["provider"] == "okx"
-    import json
-    assert json.loads(payload["canonical_json"])["payload"]["open_interest_unit"] == "BASE_ASSET"
     assert payload["instrument_count"] == 2
     assert [item["instrument_id"] for item in payload["instruments"]] == [
         "BTC-USDT-SWAP", "ETH-USDT-SWAP"
@@ -502,6 +500,8 @@ def test_apex_snapshot_collect_route_returns_read_only_source_export(monkeypatch
     assert status == 200
     assert payload["snapshot_id"] == "snapshot-id"
     assert payload["provider"] == "okx"
+    import json
+    assert json.loads(payload["canonical_json"])["payload"]["open_interest_unit"] == "BASE_ASSET"
     assert payload["execution_mode"] == "READ_ONLY_RESEARCH"
     assert payload["execution_authorized"] is False
     assert payload["order_routes_available"] is False
