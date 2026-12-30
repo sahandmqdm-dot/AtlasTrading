@@ -102,19 +102,42 @@ def test_market_event_records_exchange_epoch_as_timestamp_source():
     assert metadata["timestamp_sources"]["observed_at"] == "EXCHANGE_EPOCH_MS"
 
 
-def test_quality_bridge_event_persists_utc_and_metadata():
+def test_quality_bridge_event_persists_utc_and_metadata(monkeypatch):
+    import hashlib
     import sqlite3
 
-    from atlas_edge.quality_bridge import event as insert_event
+    import atlas_edge.quality_bridge as bridge
+    from atlas_edge.clock import ClockSample
+
+    captured = "2026-12-26T12:00:01+00:00"
+    evidence = {
+        "schema": "atlas.clock-authority.evidence.v1",
+        "captured_at_utc": captured,
+        "clock_source": "chrony",
+        "trusted": True,
+        "stratum": 2,
+        "leap_status": "Normal",
+        "selected_source": "^* 192.0.2.1",
+        "tracking_output_sha256": "a" * 64,
+        "sources_output_sha256": "b" * 64,
+    }
+    canonical_evidence = json.dumps(
+        evidence, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
+    evidence_id = hashlib.sha256(canonical_evidence.encode("utf-8")).hexdigest()
+    sample = ClockSample(captured, 123456789, "chrony", True, evidence_id, evidence)
+    monkeypatch.setattr(bridge, "_trusted_clock_sample", lambda: sample)
 
     db = sqlite3.connect(":memory:")
     db.execute("""create table market_events(
         event_id text,venue text,symbol text,market_type text,kind text,
         exchange_ts_ms integer,received_at text,available_at text,observed_at text,
         source text,payload_json text,schema_version integer,sequence text,
-        snapshot_id text,is_backfill integer,inserted_at text
+        snapshot_id text,is_backfill integer,raw_payload_hash text,
+        clock_authority_evidence_id text,inserted_at text
     )""")
-    insert_event(
+    raw_payload = {"status": "OK"}
+    bridge.event(
         db,
         "evt-1",
         "nobitex",
@@ -122,19 +145,27 @@ def test_quality_bridge_event_persists_utc_and_metadata():
         "MARGIN",
         "SYMBOL_HEALTH",
         1798286400000,
-        "2026-12-26T12:00:01Z",
+        captured,
         "2026-12-26T15:30:00+03:30",
-        {"status": "OK"},
+        raw_payload,
     )
     row = db.execute(
-        "select received_at,available_at,observed_at,payload_json from market_events"
+        "select received_at,available_at,observed_at,payload_json,"
+        "raw_payload_hash,clock_authority_evidence_id from market_events"
     ).fetchone()
     payload = json.loads(row[3])
+    expected_raw_hash = hashlib.sha256(
+        json.dumps(raw_payload, sort_keys=True, separators=(",", ":"),
+                   ensure_ascii=False, allow_nan=False).encode("utf-8")
+    ).hexdigest()
     assert row[0] == row[1] == "2026-12-26T12:00:01+00:00"
     assert row[2] == "2026-12-26T12:00:00+00:00"
+    assert row[4] == expected_raw_hash
+    assert row[5] == evidence_id
     assert payload["_timestamp_metadata"]["timestamp_timezone"] == "UTC"
     assert payload["_timestamp_metadata"]["raw_timestamps"]["observed_at"].endswith("+03:30")
-
+    assert payload["_timestamp_metadata"]["clock_authority_trusted"] is True
+    assert payload["_clock_authority_evidence"] == evidence
 
 def test_domain_clock_sync_status_reflects_clock_authority_sample(monkeypatch):
     from types import SimpleNamespace

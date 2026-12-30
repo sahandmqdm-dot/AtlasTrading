@@ -2,11 +2,14 @@ import hashlib
 import json
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+
+from .clock import ClockAuthority
 from .domain import clock_sync_status
 
 DB = Path('/home/atlasops/futures-collector/atlas_edge_platform/state/edge_events.sqlite3')
+_CLOCK_AUTHORITY = ClockAuthority()
 
 
 def utc(value):
@@ -18,7 +21,7 @@ def utc(value):
         raise ValueError("INVALID_TIMESTAMP:parse_failed") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError("TIMEZONE_UNKNOWN:timezone_required")
-    return parsed.astimezone(timezone.utc).isoformat()
+    return parsed.astimezone(UTC).isoformat()
 
 
 def _host_timezone():
@@ -29,6 +32,18 @@ def _host_timezone():
     except OSError:
         pass
     return "UNKNOWN"
+
+
+def _trusted_clock_sample(timeout_seconds=5.0):
+    """Wait briefly for asynchronous Chrony evidence; never emit fake trusted evidence."""
+    deadline = time.monotonic() + timeout_seconds
+    sample = _CLOCK_AUTHORITY.sample()
+    while not sample.trusted and time.monotonic() < deadline:
+        time.sleep(0.1)
+        sample = _CLOCK_AUTHORITY.sample()
+    if not sample.trusted:
+        raise RuntimeError("CLOCK_AUTHORITY_NOT_TRUSTED:quality_bridge_write_blocked")
+    return sample
 
 
 def reconcile_acknowledged(db, now):
@@ -47,10 +62,10 @@ def reconcile_acknowledged(db, now):
 def event_timestamps(observed_at, now=None):
     observed_utc = utc(observed_at)
     observed = datetime.fromisoformat(observed_utc)
-    current = now or datetime.now(timezone.utc)
+    current = now or datetime.now(UTC)
     if current.tzinfo is None or current.utcoffset() is None:
         raise ValueError("TIMEZONE_UNKNOWN:collector_clock_timezone_required")
-    current = current.astimezone(timezone.utc)
+    current = current.astimezone(UTC)
     if current < observed:
         raise ValueError("CLOCK_REGRESSION:observed_at_after_collector_now")
     stamp = current.isoformat()
@@ -60,11 +75,18 @@ def event_timestamps(observed_at, now=None):
 def event(db, eid, venue, symbol, market_type, kind, exchange_ts_ms,
           now, observed_at, payload, sequence=None):
     observed_utc = utc(observed_at)
-    current = datetime.fromisoformat(utc(now))
+    sample = _trusted_clock_sample()
+    if not sample.trusted:
+        raise RuntimeError("CLOCK_AUTHORITY_NOT_TRUSTED:quality_bridge_write_blocked")
+    current = datetime.fromisoformat(utc(sample.utc))
     available, received = event_timestamps(observed_at, current)
     if market_type not in {'SPOT', 'MARGIN', 'PERPETUAL', 'UNKNOWN'}:
         market_type = 'UNKNOWN'
 
+    raw_payload_json = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    )
+    raw_payload_hash = hashlib.sha256(raw_payload_json.encode("utf-8")).hexdigest()
     stored_payload = dict(payload) if isinstance(payload, dict) else {
         "_source_payload": payload
     }
@@ -79,25 +101,32 @@ def event(db, eid, venue, symbol, market_type, kind, exchange_ts_ms,
             "received_at": "COLLECTOR_SYSTEM_CLOCK",
         },
         "host_timezone": _host_timezone(),
-        "clock_source": "system_clock",
-        "clock_sync_status": clock_sync_status(),
+        "clock_source": sample.source,
+        "clock_sync_status": clock_sync_status(sample),
+        "clock_authority_evidence_id": sample.evidence_id,
+        "clock_authority_trusted": sample.trusted,
+        "clock_authority_source": sample.source,
+        "clock_authority_monotonic_ns": sample.monotonic_ns,
         "raw_timestamps": {
             "observed_at": str(observed_at),
-            "available_at": str(now),
-            "received_at": str(now),
+            "available_at": available,
+            "received_at": received,
         },
     }
+    stored_payload["_clock_authority_evidence"] = sample.evidence
 
     db.execute(
         'insert or ignore into market_events(event_id,venue,symbol,market_type,kind,'
         'exchange_ts_ms,received_at,available_at,observed_at,source,payload_json,'
-        'schema_version,sequence,snapshot_id,is_backfill,inserted_at) '
-        'values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'schema_version,sequence,snapshot_id,is_backfill,raw_payload_hash,'
+        'clock_authority_evidence_id,inserted_at) '
+        'values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         (
             eid, str(venue), str(symbol), market_type, kind, exchange_ts_ms,
             received, available, observed_utc, 'vps-quality-bridge',
-            json.dumps(stored_payload, sort_keys=True, separators=(',', ':')),
-            1, None if sequence is None else str(sequence), None, 0, received,
+            json.dumps(stored_payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False),
+            1, None if sequence is None else str(sequence), None, 0,
+            raw_payload_hash, sample.evidence_id, received,
         ),
     )
 
@@ -105,7 +134,7 @@ def event(db, eid, venue, symbol, market_type, kind, exchange_ts_ms,
 def main():
     db = sqlite3.connect(DB, timeout=120)
     db.execute('pragma busy_timeout=120000')
-    now = datetime.now(timezone.utc).isoformat()
+    now = datetime.now(UTC).isoformat()
     db.execute(
         'create table if not exists quality_bridge_state('
         'event_id text primary key,source_type text not null,source_key text not null,'
@@ -164,12 +193,12 @@ def main():
         quality_count += 1
 
     for row in db.execute('select ' + ','.join(names) + ' from symbol_health').fetchall():
-        item = dict(zip(names, row))
+        item = dict(zip(names, row, strict=False))
         observed = utc(item['updated_at'])
         hour = observed[:13]
         identity = '|'.join(
             str(item[key]) for key in ('venue', 'symbol', 'market_type')
-        ) + '|' + hour
+        ) + '|' + hour + '|lineage_v1'
         event_id = 'edge-health-' + hashlib.sha256(identity.encode()).hexdigest()
         state = db.execute(
             'select status from quality_bridge_state where event_id=?', (event_id,)
