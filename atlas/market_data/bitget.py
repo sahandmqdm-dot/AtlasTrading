@@ -159,6 +159,7 @@ class BitgetMarketDataProvider(MarketDataProvider):
             "symbol": normalized,
             "funding_rate": float(funding),
             "open_interest": float(oi),
+            "open_interest_unit": "BASE_ASSET",
             "turnover_24h": float(self._positive(row["usdtVolume"], "24h USDT turnover")),
             "price_change_24h_pct": float(Decimal(str(row["change24h"])) * 100),
             "timestamp": datetime.fromtimestamp(timestamp_ms / 1000, tz=UTC).isoformat(),

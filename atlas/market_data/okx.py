@@ -233,7 +233,7 @@ class OKXMarketDataProvider(MarketDataProvider):
             "source": self.name,
         }
 
-    def fetch_derivatives_metrics(self, symbol: str) -> dict[str, float | int]:
+    def fetch_derivatives_metrics(self, symbol: str) -> dict[str, float | int | str]:
         """Fetch current funding, open interest, order-book depth and liquidation context."""
         instrument_id = self._instrument_id(symbol)
         underlying = instrument_id.removesuffix("-SWAP")
@@ -272,7 +272,13 @@ class OKXMarketDataProvider(MarketDataProvider):
                 raise OKXMarketDataError("OKX derivatives response is missing required data")
 
             funding_rate = Decimal(str(funding_rows[0]["fundingRate"]))
-            open_interest_raw = interest_rows[0].get("oiCcy") or interest_rows[0].get("oi")
+            # OKX `oi` is a contract count; `oiCcy` is the base-asset quantity.
+            # Never silently fall back across these incompatible units.
+            open_interest_raw = interest_rows[0].get("oiCcy")
+            if open_interest_raw in (None, ""):
+                raise OKXMarketDataError(
+                    "OKX base-asset open interest is unavailable; refusing contract-count fallback"
+                )
             open_interest = Decimal(str(open_interest_raw))
             book = book_rows[0]
             bids = book.get("bids", [])
@@ -336,9 +342,10 @@ class OKXMarketDataProvider(MarketDataProvider):
             ):
                 raise OKXMarketDataError("OKX returned invalid funding or open-interest values")
 
-            metrics: dict[str, float | int] = {
+            metrics: dict[str, float | int | str] = {
                 "funding_rate": float(funding_rate),
                 "open_interest": float(open_interest),
+                "open_interest_unit": "BASE_ASSET",
                 "order_flow_imbalance": float((bid_notional - ask_notional) / total_depth),
                 "liquidation_count": len(details),
             }

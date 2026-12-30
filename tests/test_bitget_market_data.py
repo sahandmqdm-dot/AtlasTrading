@@ -101,6 +101,7 @@ def test_bitget_ticker_derivatives_metrics():
         result = provider.fetch_current_derivatives_metrics("BTCUSDT")
     assert result["funding_rate"] == pytest.approx(0.0001)
     assert result["open_interest"] == pytest.approx(100)
+    assert result["open_interest_unit"] == "BASE_ASSET"
     assert result["turnover_24h"] == pytest.approx(2_500_000)
     assert result["price_change_24h_pct"] == pytest.approx(2.5)
 
