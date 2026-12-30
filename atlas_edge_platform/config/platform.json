@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "platform": "atlas-edge",
+  "atlas_destination": "WINDOWS_ATLAS",
+  "mode": "READ_ONLY",
+  "dry_run": true,
+  "paper_only": true,
+  "trading_enabled": false,
+  "private_account_api": false,
+  "venues": {
+    "nobitex": {
+      "enabled": true,
+      "market_types": [
+        "MARGIN"
+      ],
+      "perpetual_status": "NOT_SUPPORTED",
+      "rest_base_url": "https://apiv2.nobitex.ir",
+      "websocket_url": "wss://ws.nobitex.ir/connection/websocket",
+      "public_channels_only": true,
+      "margin_symbols": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "ZECUSDT",
+        "SOLUSDT",
+        "XRPUSDT",
+        "NEARUSDT"
+      ],
+      "private_account_api": false
+    }
+  },
+  "storage": {
+    "sqlite_path": "state/edge_events.sqlite3",
+    "journal_mode": "WAL",
+    "synchronous": "FULL",
+    "busy_timeout_ms": 10000
+  },
+  "quality": {
+    "max_orderbook_age_ms": 5000,
+    "require_exchange_timestamp": true,
+    "require_received_timestamp": true,
+    "allow_backfill_as_pit": false
+  },
+  "transfer": {
+    "spool_dir": "spool/pending",
+    "delete_only_after_exact_ack": true,
+    "preserve_source_database": true
+  }
+}
