@@ -78,3 +78,17 @@ The dashboard should remain on port 8502 until HTTP, database-read, UI, and conc
 - Current persisted Atlas/APEX/ChartAnalyzer evidence is not cross-engine comparable; the dashboard must show `INSUFFICIENT_DATA` / `UNLINKED` rather than manufacture a LONG/SHORT.
 - Contract audit: `docs/UNIFIED_DECISION_CONTRACT_AUDIT.md`.
 - Tests: `tests/test_unified_decision.py`.
+
+
+## Explicit runtime paths and session secret
+
+The dashboard never falls back to the retired `Atlas_Full_Project_Bundle_2026-12-07` or `Atlas-Ecosystem/modules` paths. Configure these environment variables for the intended host before launch:
+
+- `ATLAS_MARKET_DB_PATH` (required): absolute path to the canonical central Atlas market SQLite database. If unset or missing, the market and Margin panels return `UNAVAILABLE`; no old database is selected.
+- `ATLAS_COLLECTOR_STATUS_PATH` (optional): absolute path to the collector watchdog status JSON.
+- `APEX_DECISION_DB_PATH` (optional): absolute path to the APEX decision journal.
+- `CHARTANALYZER_JOURNAL_DB_PATH` (optional): absolute path to the ChartAnalyzer prediction journal.
+- `ATLAS_CLOCK_DB_PATH`, `ATLAS_DECISION_DB_PATH`, `ATLAS_SIGNAL_DB_PATH` (optional): override local runtime journals; defaults remain inside this repository's `runtime` directory.
+- `ATLAS_DASHBOARD_STORAGE_SECRET` (required at startup): randomly generated secret with at least 32 characters. The old hard-coded public constant has been removed.
+
+Margin symbols are the six Nobitex IRT pairs `BTCIRT`, `ETHIRT`, `ZECIRT`, `SOLIRT`, `XRPIRT`, and `NEARIRT`. The separate four-symbol `SYMBOLS` constant is retained for the existing spot-history overview and is not the Margin universe. Missing per-symbol candles/catalog evidence still fails closed.

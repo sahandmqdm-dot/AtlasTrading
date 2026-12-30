@@ -112,3 +112,15 @@ def test_missing_market_schema_fails_closed(tmp_path):
     result = load_margin_view(db, "BTCIRT", now_s=2_000_000_000)
     assert result["status"] == "UNAVAILABLE"
     assert result["reason"].startswith("MARKET_DATA_READ_FAILED:")
+
+
+def test_unconfigured_database_path_fails_closed():
+    result = load_margin_view(None, "BTCIRT")
+    assert result["status"] == "UNAVAILABLE"
+    assert result["reason"] == "DB_PATH_NOT_CONFIGURED"
+
+
+def test_margin_universe_contains_six_nobitex_irt_pairs():
+    from atlas.analysis.margin_dashboard import DEFAULT_SYMBOLS
+
+    assert DEFAULT_SYMBOLS == ("BTCIRT", "ETHIRT", "ZECIRT", "SOLIRT", "XRPIRT", "NEARIRT")

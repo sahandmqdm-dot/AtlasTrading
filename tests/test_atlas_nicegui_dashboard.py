@@ -321,3 +321,42 @@ def test_unified_view_loads_hash_verified_directional_and_scenario_outputs(tmp_p
     long_plan = next(row for row in result["scenario_rows"] if row["scenario_side"] == "LONG")
     assert (long_plan["tp1"], long_plan["tp2"]) == (102.0, 104.0)
     assert result["brackets_status"] == "ENGINE_SCENARIOS_PERSISTED"
+
+
+def test_central_database_path_has_no_legacy_fallback(monkeypatch):
+    monkeypatch.delenv("ATLAS_MARKET_DB_PATH", raising=False)
+    assert dashboard._configured_path("ATLAS_MARKET_DB_PATH") is None
+
+
+def test_external_journal_paths_require_explicit_configuration(monkeypatch):
+    monkeypatch.delenv("APEX_DECISION_DB_PATH", raising=False)
+    monkeypatch.delenv("CHARTANALYZER_JOURNAL_DB_PATH", raising=False)
+    assert dashboard._configured_path("APEX_DECISION_DB_PATH") is None
+    assert dashboard._configured_path("CHARTANALYZER_JOURNAL_DB_PATH") is None
+
+
+def test_dashboard_storage_secret_must_be_strong(monkeypatch):
+    monkeypatch.setenv("ATLAS_DASHBOARD_STORAGE_SECRET", "weak")
+    try:
+        dashboard._dashboard_storage_secret()
+    except RuntimeError as exc:
+        assert "at least 32 characters" in str(exc)
+    else:
+        raise AssertionError("weak dashboard storage secret was accepted")
+
+
+def test_snapshot_is_unavailable_without_canonical_database_path(monkeypatch):
+    monkeypatch.setattr(dashboard, "DB", None)
+    result = dashboard._load_snapshot_uncached()
+    assert result["status"] == "UNAVAILABLE"
+    assert "no legacy database fallback" in result["error"]
+
+
+def test_configured_external_paths_must_be_absolute(monkeypatch):
+    monkeypatch.setenv("ATLAS_MARKET_DB_PATH", "runtime/old.sqlite3")
+    try:
+        dashboard._configured_path("ATLAS_MARKET_DB_PATH")
+    except ValueError as exc:
+        assert "absolute path" in str(exc)
+    else:
+        raise AssertionError("relative database path was accepted")

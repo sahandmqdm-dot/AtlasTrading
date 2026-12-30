@@ -11,28 +11,41 @@ import json
 import os
 import sqlite3
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from typing import Any
-from collections import Counter
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 from nicegui import ui
 
-from atlas.analysis.unified_decision import build_unified_decision
 from atlas.analysis.margin_dashboard import DEFAULT_SYMBOLS, load_margin_view
+from atlas.analysis.unified_decision import build_unified_decision
 
 ROOT = Path(__file__).resolve().parent
-DB = Path(r"F:\TradingProjects\Atlas_Full_Project_Bundle_2026-12-07\AtlasTrading-Next\runtime\data\nobitex_market.sqlite3")
-EDGE_STATE = Path(r"F:\TradingProjects\Atlas-Engineering\workspace\implementation\ops\atlas_failover\state")
-CLOCK_DB = ROOT / "runtime" / "clock_authority.sqlite3"
-COLLECTOR_STATUS = Path(r"F:\TradingProjects\Atlas_Full_Project_Bundle_2026-12-07\AtlasTrading-Next\runtime\nobitex-collector-watchdog-status.json")
-DECISION_DB = ROOT / "runtime" / "decision_history.sqlite3"
-SIGNAL_DB = ROOT / "runtime" / "state" / "signals.sqlite3"
-APEX_DB = Path(r"F:\TradingProjects\APEX-Quant\runtime\apex.sqlite3")
-CHARTANALYZER_DB = Path(r"F:\TradingProjects\Atlas-Ecosystem\modules\ChartAnalyzer\agent_journal.db")
+
+
+def _configured_path(name: str) -> Path | None:
+    """Resolve an explicitly configured external data path; never guess a legacy location."""
+    value = os.getenv(name, "").strip()
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    if not path.is_absolute():
+        raise ValueError(f"{name} must be an absolute path")
+    return path
+
+
+# The central market DB is intentionally mandatory and has no legacy/default fallback.
+DB = _configured_path("ATLAS_MARKET_DB_PATH")
+CLOCK_DB = Path(os.getenv("ATLAS_CLOCK_DB_PATH", str(ROOT / "runtime" / "clock_authority.sqlite3"))).expanduser()
+COLLECTOR_STATUS = _configured_path("ATLAS_COLLECTOR_STATUS_PATH")
+DECISION_DB = Path(os.getenv("ATLAS_DECISION_DB_PATH", str(ROOT / "runtime" / "decision_history.sqlite3"))).expanduser()
+SIGNAL_DB = Path(os.getenv("ATLAS_SIGNAL_DB_PATH", str(ROOT / "runtime" / "state" / "signals.sqlite3"))).expanduser()
+APEX_DB = _configured_path("APEX_DECISION_DB_PATH")
+CHARTANALYZER_DB = _configured_path("CHARTANALYZER_JOURNAL_DB_PATH")
 EXPECTED_AGENTS = ("market_regime", "trend_analysis", "technical_analysis", "price_action", "market_structure", "support_resistance", "volume_analysis", "order_flow", "open_interest", "funding_rate", "liquidation_analysis", "volatility", "sentiment", "risk_management", "portfolio_manager")
 DECISION_SAMPLE_LIMIT = 300
 SIGNAL_SAMPLE_LIMIT = 100
@@ -370,6 +383,8 @@ def _unified_decision_view() -> dict[str, Any]:
 
 def _apex_engine_summary() -> dict[str, Any]:
     """Read APEX's independent append-only decision journal without promoting it."""
+    if APEX_DB is None:
+        return {"state": "DB_NOT_CONFIGURED", "rows": [], "agents": [], "error": "APEX_DECISION_DB_PATH is not configured"}
     if not APEX_DB.is_file():
         return {"state": "DB_NOT_FOUND", "rows": [], "agents": [], "error": None}
     try:
@@ -442,6 +457,8 @@ def _apex_engine_summary() -> dict[str, Any]:
 
 def _chartanalyzer_engine_summary() -> dict[str, Any]:
     """Read ChartAnalyzer's prediction journal; forecast quantiles are not trade targets."""
+    if CHARTANALYZER_DB is None:
+        return {"state": "DB_NOT_CONFIGURED", "rows": [], "error": "CHARTANALYZER_JOURNAL_DB_PATH is not configured", "futures_scenarios_persisted": 0}
     if not CHARTANALYZER_DB.is_file():
         return {"state": "DB_NOT_FOUND", "rows": [], "error": None, "futures_scenarios_persisted": 0}
     try:
@@ -884,6 +901,9 @@ def _clock_status() -> dict[str, Any]:
 
 
 def _collector_status() -> dict[str, Any]:
+    if COLLECTOR_STATUS is None:
+        return {"state": "STATUS_UNAVAILABLE", "updated_at": None, "worker_count": 0,
+                "worker_pids": [], "feed_status": "UNKNOWN", "reason": "ATLAS_COLLECTOR_STATUS_PATH is not configured", "clock_gate": {}}
     try:
         payload = json.loads(COLLECTOR_STATUS.read_text(encoding="utf-8-sig"))
         return {
@@ -901,8 +921,10 @@ def _collector_status() -> dict[str, Any]:
 
 
 def _load_snapshot_uncached() -> dict[str, Any]:
+    if DB is None:
+        return {"status": "UNAVAILABLE", "error": "ATLAS_MARKET_DB_PATH is not configured; no legacy database fallback is permitted"}
     if not DB.is_file():
-        return {"error": f"Central database not found: {DB}"}
+        return {"status": "UNAVAILABLE", "error": f"Central database not found: {DB}"}
     started = time.perf_counter()
     con = _connect(DB)
     try:
@@ -1478,5 +1500,13 @@ async def dashboard():
         ui.timer(CACHE_SECONDS, lambda: asyncio.create_task(update()), active=True)
 
 
+def _dashboard_storage_secret() -> str:
+    secret = os.getenv("ATLAS_DASHBOARD_STORAGE_SECRET", "").strip()
+    if len(secret) < 32:
+        raise RuntimeError("ATLAS_DASHBOARD_STORAGE_SECRET must be set to a random secret of at least 32 characters")
+    return secret
+
+
 if __name__ in {"__main__", "__mp_main__"}:
-    ui.run(title="ATLAS Margin Intelligence", host="127.0.0.1", port=8502, reload=False, show=False, storage_secret="atlas-readonly-dashboard-local")
+    ui.run(title="ATLAS Margin Intelligence", host="127.0.0.1", port=8502, reload=False, show=False,
+           storage_secret=_dashboard_storage_secret())

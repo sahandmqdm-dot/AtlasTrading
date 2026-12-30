@@ -16,8 +16,7 @@ from atlas.analysis.margin_indicators import Bar
 from atlas.analysis.margin_risk import load_config
 from atlas.analysis.margin_scenario import CatalogInfo, MarketSnapshot, build_scenario
 
-
-DEFAULT_SYMBOLS = ("BTCIRT", "ETHIRT", "SOLIRT", "XRPIRT")
+DEFAULT_SYMBOLS = ("BTCIRT", "ETHIRT", "ZECIRT", "SOLIRT", "XRPIRT", "NEARIRT")
 MIN_PIT_BARS = 80
 
 
@@ -35,6 +34,8 @@ def load_margin_view(db_path: Path | str, symbol: str, *, now_s: int | None = No
     symbol = str(symbol).strip().upper()
     if symbol not in DEFAULT_SYMBOLS:
         return {"status": "UNAVAILABLE", "reason": "SYMBOL_NOT_ALLOWLISTED", "symbol": symbol}
+    if db_path is None or not str(db_path).strip():
+        return {"status": "UNAVAILABLE", "reason": "DB_PATH_NOT_CONFIGURED", "symbol": symbol}
     now_s = int(time.time()) if now_s is None else int(now_s)
     now_ms = now_s * 1000
     path = Path(db_path)
