@@ -39,6 +39,7 @@
 
 - Ubuntu 24.04 environment; root filesystem 38 GB total with about 26 GB free; memory available about 1.0 GiB; no swap configured.
 - Chrony is running and synchronized. Latest observed values: Stratum 3, offset approximately 0.568 ms, RMS offset approximately 0.299 ms, root dispersion approximately 1.278 ms, leap status Normal.
+- VPS source DB `state/edge_events.sqlite3`: approximately 7.04 GB; read-only `PRAGMA quick_check` returned `ok`.
 - One Nobitex Margin collector process was observed for BTCUSDT, ETHUSDT, ZECUSDT, SOLUSDT, XRPUSDT and NEARUSDT.
 - Watchdog runs every minute. Recent log entries report HEALTHY, with per-symbol data ages around 4–6 seconds.
 - Collectors and quality/health bridges are primarily cron-managed; only cron and chrony appeared as relevant active systemd services. The Margin collector has an @reboot start and a five-minute lock-guarded supervisor entry.
