@@ -124,7 +124,7 @@ Latest report:
 | ChartAnalyzer | `feature/windows-native-runtime` at `87af6412`, clean | Draft PR #84 open; current head SHA `87af6412`, base SHA `3baa4314`, `mergeable=false` |
 | Atlas-Ecosystem | No local working copy found in the checked workspace paths | Remote repository exists; default branch `main`; no open PRs found |
 
-ChartAnalyzer PR #84 remains high risk: its recorded comparison is 372 commits ahead, 0 behind, 356 changed files and 235 deletions (16,496 additions / 35,373 deletions). Its required deletion inventory, feature parity, clean-environment test matrix, security review and migration/rollback evidence are not complete. Do not merge it.
+ChartAnalyzer PR #84 remains high risk. A fresh GitHub compare of its current head `87af64126f0756e36ada372b04927051a9fe91c0` against base `3baa4314dd434c9ab5125dc22ff13e965c6d5e43` reports 373 commits ahead, 0 behind, 300 changed files (123 added, 4 modified, 173 removed), 11,965 additions and 11,991 deletions. The PR body still contains an older comparison snapshot. Its required deletion inventory, feature parity, clean-environment test matrix, security review and migration/rollback evidence are not complete. Do not merge it.
 
 The AtlasTrading local worktree contains user changes and untracked files. They were not staged, reset, cleaned, committed or pushed. Any publication from this audit is documentation-only on a dedicated branch; no Main merge is authorized.
 
